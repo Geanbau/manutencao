@@ -1,0 +1,753 @@
+/* Baú Agrícola — app de manutenção para o celular.
+   O celular só ESCREVE na caixa de entrada (tabela "lancamentos").
+   O programa do computador busca, confere com as regras de lá e grava no banco oficial. */
+'use strict';
+
+var SUPABASE_URL = 'https://ikctmapqmjfcmxmllvnz.supabase.co';
+var SUPABASE_KEY = 'sb_publishable_-3Pc3iKVVPlM_Br6ypHxwg_u75ox4Q8'; // chave pública (segura com as regras do banco)
+var DOMINIO = 'bauagricola.example';
+var LIMITE_SALTO = { h: 300, km: 8000 }; // acima disso numa leitura, pede para conferir
+
+var S = {
+  sessao: ler('sessao'), perfil: ler('perfil'), dados: ler('dados') || null,
+  fila: ler('fila') || [], online: navigator.onLine,
+  fazSel: null, folha: null, filtroMaq: null,
+  leit: { data: hojeISO(), valores: {}, extras: [] },
+  man: null
+};
+
+/* ---------------- utilidades ---------------- */
+function ler(k) { try { return JSON.parse(localStorage.getItem('bau_' + k)); } catch (e) { return null; } }
+function grava(k, v) { try { localStorage.setItem('bau_' + k, JSON.stringify(v)); } catch (e) {} }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function hojeISO() { var d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); }
+function segundaISO() { var d = new Date(); var dia = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dia); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); }
+function dataBR(iso) { if (!iso) return ''; var p = String(iso).slice(0, 10).split('-'); return p[2] + '/' + p[1]; }
+function fmt(n) { if (n == null || n === '') return '—'; return Number(n).toLocaleString('pt-BR', { maximumFractionDigits: 1 }); }
+function quando(ts) {
+  if (!ts) return '';
+  var d = new Date(ts), h = new Date(), ontem = new Date(); ontem.setDate(h.getDate() - 1);
+  var hora = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === h.toDateString()) return 'Hoje, ' + hora;
+  if (d.toDateString() === ontem.toDateString()) return 'Ontem, ' + hora;
+  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ', ' + hora;
+}
+function numero(s) {
+  s = String(s == null ? '' : s).trim().replace(/\s/g, '');
+  if (!s) return null;
+  if (s.indexOf(',') >= 0) s = s.replace(/\./g, '').replace(',', '.');
+  else { var p = s.split('.'); if (p.length > 2 || (p.length === 2 && p[1].length === 3)) s = p.join(''); }
+  var n = Number(s);
+  return isFinite(n) ? n : NaN;
+}
+function uuid() {
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) { var r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); });
+}
+function saudacao() { var h = new Date().getHours(); return h < 12 ? 'Bom dia' : (h < 18 ? 'Boa tarde' : 'Boa noite'); }
+var timerAviso;
+function aviso(txt, ms) {
+  var el = document.getElementById('aviso'); el.textContent = txt; el.hidden = false;
+  clearTimeout(timerAviso); timerAviso = setTimeout(function () { el.hidden = true; }, ms || 3500);
+}
+var ICON = {
+  folha: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#5CC27A" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19c0-8 5-13 14-14-1 9-6 14-14 14z"/><path d="M5 19l7-7"/></svg>',
+  chave: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg>',
+  relogio: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 13l4-3"/><path d="M9 2h6"/></svg>',
+  casa: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>',
+  trator: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="12" rx="2"/><circle cx="8" cy="19" r="2"/><circle cx="17" cy="19" r="2"/></svg>',
+  lista: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>',
+  voltar: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
+  seta: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5B6675" stroke-width="2.2" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>',
+  chegou: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h12"/><path d="M12 6l6 6-6 6"/></svg>',
+  check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2E8B4E" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>'
+};
+
+/* ---------------- servidor ---------------- */
+function SemInternet() { this.semInternet = true; this.message = 'Sem internet'; }
+function ErroServidor(status, txt) { this.status = status; this.message = txt; }
+
+function req(metodo, caminho, corpo, extras) {
+  var cab = { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' };
+  if (S.sessao && S.sessao.access && !(extras && extras.semToken)) cab.Authorization = 'Bearer ' + S.sessao.access;
+  if (extras && extras.prefer) cab.Prefer = extras.prefer;
+  return fetch(SUPABASE_URL + caminho, { method: metodo, headers: cab, body: corpo == null ? undefined : JSON.stringify(corpo) })
+    .catch(function () { throw new SemInternet(); })
+    .then(function (r) {
+      return r.text().then(function (t) {
+        var j = null; try { j = t ? JSON.parse(t) : null; } catch (e) {}
+        if (!r.ok) throw new ErroServidor(r.status, (j && (j.message || j.msg || j.error_description || j.error)) || t || ('Erro ' + r.status));
+        return j;
+      });
+    });
+}
+function guardarSessao(j) {
+  S.sessao = { access: j.access_token, refresh: j.refresh_token, exp: Date.now() + (j.expires_in || 3600) * 1000, uid: j.user && j.user.id };
+  grava('sessao', S.sessao);
+}
+function garantirToken() {
+  if (!S.sessao) return Promise.reject(new ErroServidor(401, 'Sem login'));
+  if (Date.now() < S.sessao.exp - 60000) return Promise.resolve();
+  return req('POST', '/auth/v1/token?grant_type=refresh_token', { refresh_token: S.sessao.refresh }, { semToken: true })
+    .then(guardarSessao)
+    .catch(function (e) {
+      if (e.semInternet) throw e;
+      sair(true); throw e;
+    });
+}
+function api(metodo, caminho, corpo, prefer) {
+  return garantirToken().then(function () { return req(metodo, caminho, corpo, { prefer: prefer }); });
+}
+
+function entrar(usuario, senha) {
+  var email = usuario.trim().toLowerCase();
+  if (email.indexOf('@') < 0) email = email + '@' + DOMINIO;
+  return req('POST', '/auth/v1/token?grant_type=password', { email: email, password: senha }, { semToken: true })
+    .then(function (j) {
+      guardarSessao(j);
+      return req('GET', '/rest/v1/perfis?select=nome,papel,fazenda_id,ativo&user_id=eq.' + S.sessao.uid);
+    })
+    .then(function (p) {
+      if (!p || !p.length || p[0].ativo === false) { sair(true); throw new ErroServidor(403, 'Este usuário não está liberado no app.'); }
+      S.perfil = p[0]; grava('perfil', S.perfil);
+    });
+}
+function sair(silencioso) {
+  S.sessao = null; S.perfil = null; S.dados = null;
+  ['sessao', 'perfil', 'dados'].forEach(function (k) { localStorage.removeItem('bau_' + k); });
+  if (!silencioso) render();
+}
+
+function carregar() {
+  if (!S.sessao) return Promise.resolve();
+  var q = [
+    'fazendas?select=id,nome,usa_app&order=id',
+    'maquinas?select=*&ativo=eq.true&order=patrimonio',
+    'servicos?select=id,nome&ativo=eq.true&order=nome',
+    'estoque?select=*&order=descricao',
+    'alertas?select=*',
+    'sincronizacao?select=*',
+    'lancamentos?select=*&order=criado_em.desc&limit=300',
+    'perfis?select=user_id,nome,papel,fazenda_id'
+  ];
+  return Promise.all(q.map(function (c) { return api('GET', '/rest/v1/' + c); })).then(function (r) {
+    S.dados = { fazendas: r[0], maquinas: r[1], servicos: r[2], estoque: r[3], alertas: r[4], sinc: r[5][0] || null, lancs: r[6], perfis: r[7], em: Date.now() };
+    grava('dados', S.dados); S.online = true;
+  }).catch(function (e) { if (e.semInternet) S.online = false; else throw e; });
+}
+
+/* fila: o que foi lançado sem internet fica guardado e sai sozinho depois */
+var enviandoFila = false;
+function enviarFila() {
+  if (enviandoFila || !S.fila.length || !S.sessao) return Promise.resolve(0);
+  enviandoFila = true;
+  var lote = S.fila.slice();
+  return api('POST', '/rest/v1/lancamentos', lote.map(function (f) { return normalizar(f.linha); }), 'return=minimal')
+    .then(function () { return lote.length; })
+    .catch(function (e) {
+      if (e.semInternet) throw e;
+      // manda um por um para achar o problemático
+      var ok = 0;
+      return lote.reduce(function (p, f) {
+        return p.then(function () {
+          return api('POST', '/rest/v1/lancamentos', [normalizar(f.linha)], 'return=minimal')
+            .then(function () { ok++; f.feito = true; })
+            .catch(function (e2) {
+              if (e2.semInternet) throw e2;
+              if (e2.status === 409) { f.feito = true; return; } // já tinha chegado
+              f.erro = e2.message;
+            });
+        });
+      }, Promise.resolve()).then(function () {
+        lote.forEach(function (f) { if (!f.erro) f.feito = true; });
+        return ok;
+      });
+    })
+    .then(function (n) {
+      S.fila = S.fila.filter(function (f) { return lote.indexOf(f) < 0 || (!f.feito && f.erro); });
+      grava('fila', S.fila); enviandoFila = false; return n;
+    }, function (e) { enviandoFila = false; if (e.semInternet) { S.online = false; return 0; } throw e; });
+}
+
+var CAMPOS = ['id', 'tipo', 'fazenda_id', 'frota_id', 'data', 'leitura', 'unidade', 'proxima_manutencao', 'servicos', 'insumos', 'observacao', 'corrige_id'];
+function normalizar(l) {
+  // todas as linhas com as mesmas colunas (o servidor exige isso quando vão várias juntas)
+  var r = {};
+  CAMPOS.forEach(function (c) { r[c] = l[c] === undefined ? null : l[c]; });
+  r.id = r.id || uuid(); r.servicos = r.servicos || []; r.insumos = r.insumos || [];
+  return r;
+}
+function lancar(linhas) {
+  linhas = linhas.map(normalizar);
+  return api('POST', '/rest/v1/lancamentos', linhas, 'return=minimal')
+    .then(function () { return { enviado: true }; })
+    .catch(function (e) {
+      if (!e.semInternet) throw e;
+      linhas.forEach(function (l) { S.fila.push({ linha: l, criado: Date.now(), nome: S.perfil.nome }); });
+      grava('fila', S.fila); S.online = false;
+      return { enviado: false };
+    })
+    .then(function (r) { return carregar().then(function () { return r; }); });
+}
+
+/* ---------------- dados de apoio ---------------- */
+function D() { return S.dados || { fazendas: [], maquinas: [], servicos: [], estoque: [], alertas: [], lancs: [], perfis: [] }; }
+function admin() { return S.perfil && S.perfil.papel === 'admin'; }
+function minhaFazenda() { return admin() ? S.fazSel : S.perfil.fazenda_id; }
+function fazenda(id) { return D().fazendas.filter(function (f) { return f.id === id; })[0]; }
+function nomeFaz(id) { var f = fazenda(id); return f ? f.nome : ''; }
+function curtoFaz(id) { return nomeFaz(id).replace('Bom Futuro Agrícola', 'Bom Futuro').replace('Fazenda ', ''); }
+function maquina(id) { return D().maquinas.filter(function (m) { return m.id === id; })[0]; }
+function nomeMaq(m) { if (!m) return ''; var e = (m.equipamento || '').replace(/\s*\([^)]*\)\s*$/, ''); return e; }
+function lancsVivos() {
+  var fila = S.fila.map(function (f) { var l = Object.assign({}, f.linha); l.status = 'fila'; l.criado_em = new Date(f.criado).toISOString(); l.criado_por_nome = f.nome; l.erroFila = f.erro; return l; });
+  return fila.concat(D().lancs);
+}
+function ultimaConhecida(m) {
+  var v = m.ultima_leitura != null ? Number(m.ultima_leitura) : null;
+  lancsVivos().forEach(function (l) {
+    if (l.frota_id === m.id && l.unidade === m.unidade && l.leitura != null && ['pendente', 'importado', 'fila'].indexOf(l.status) >= 0) {
+      if (v == null || Number(l.leitura) > v) v = Number(l.leitura);
+    }
+  });
+  return v;
+}
+function maquinasDaFazenda(fid, paraLeitura) {
+  var semana = segundaISO();
+  var lista = D().maquinas.filter(function (m) { return m.fazenda_atual_id === fid; });
+  // máquinas que o gerente já disse que chegaram (ainda não passaram pelo computador)
+  lancsVivos().forEach(function (l) {
+    if (l.fazenda_id === fid && ['pendente', 'fila'].indexOf(l.status) >= 0) {
+      var m = maquina(l.frota_id);
+      if (m && lista.indexOf(m) < 0 && (!m.ultima_data || l.data >= m.ultima_data)) lista.push(m);
+    }
+  });
+  if (paraLeitura) lista = lista.filter(function (m) { return !m.fora_do_lancamento; });
+  return lista.sort(function (a, b) { return a.patrimonio.localeCompare(b.patrimonio, 'pt-BR', { numeric: true }); });
+}
+function lidaNaSemana(m, fid) {
+  var seg = segundaISO();
+  if (m.ultima_data && m.ultima_data >= seg) return { valor: m.ultima_leitura, data: m.ultima_data };
+  var achou = null;
+  lancsVivos().forEach(function (l) {
+    if (!achou && l.tipo === 'leitura' && l.frota_id === m.id && l.data >= seg && ['pendente', 'importado', 'fila'].indexOf(l.status) >= 0) achou = { valor: l.leitura, data: l.data };
+  });
+  return achou;
+}
+function progressoSemana(fid) {
+  var lista = maquinasDaFazenda(fid, true);
+  var feitas = lista.filter(function (m) { return lidaNaSemana(m, fid); }).length;
+  return { feitas: feitas, total: lista.length };
+}
+var ORDEM = { 'Vencida': 0, 'Crítica': 1, 'Atenção': 2 };
+function alertasDe(fid) {
+  return D().alertas.filter(function (a) { return fid == null || a.fazenda_id === fid; })
+    .sort(function (a, b) { return (ORDEM[a.situacao] - ORDEM[b.situacao]) || ((a.faltam || 0) - (b.faltam || 0)); });
+}
+function fazendasDoApp() { return D().fazendas.filter(function (f) { return f.usa_app; }); }
+
+/* ---------------- telas ---------------- */
+function tela() { return (location.hash || '#inicio').slice(1).split('?')[0] || 'inicio'; }
+function ir(t) { if (location.hash !== '#' + t) location.hash = t; else render(); }
+
+function render() {
+  var app = document.getElementById('app');
+  if (!S.sessao || !S.perfil) { app.innerHTML = telaLogin(); return; }
+  var t = tela(), html;
+  if (t === 'manutencao' && !S.man) novaManutencao();
+  if (admin() && (t === 'leituras' || t === 'manutencao') && !formFazenda(t)) t = 'escolher-' + t;
+  if (t === 'leituras') html = telaLeituras();
+  else if (t === 'manutencao') html = telaManutencao();
+  else if (t === 'maquinas') html = telaMaquinas();
+  else if (t === 'enviados') html = telaEnviados();
+  else if (t.indexOf('escolher-') === 0) html = telaEscolherFazenda(t.slice(9));
+  else html = admin() ? telaGean() : telaInicio();
+  app.innerHTML = html + menu(t) + folha();
+  if (t === 'leituras') atualizarResumoLeituras();
+}
+function formFazenda(t) {
+  if (t === 'manutencao') return S.man && S.man.fazenda_id;
+  return S.leit.fazenda_id || S.fazSel;
+}
+
+function telaLogin() {
+  return '<div class="login"><div style="display:flex;align-items:center;gap:10px">' + ICON.folha + '<b style="font-size:17px">Baú Agrícola</b></div>' +
+    '<div><h1>Manutenção das máquinas</h1><p>Lançamentos de manutenção e leituras direto da fazenda.</p></div>' +
+    '<form class="cx" id="form-login">' +
+    '<div class="campo"><label class="lbl" for="usu">Usuário</label><input class="inp" id="usu" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="ex.: tiago"></div>' +
+    '<div class="campo"><label class="lbl" for="sen">Senha</label><input class="inp" id="sen" type="password" autocomplete="current-password"></div>' +
+    '<div id="login-erro" class="msg-ruim"></div>' +
+    '<button class="btn" id="btn-entrar" type="submit">Entrar</button></form>' +
+    '<p style="font-size:12px">Esqueceu a senha? Fale com o Gean.</p></div>';
+}
+
+function menu(t) {
+  var abas = [['inicio', 'Início', ICON.casa], ['leituras', 'Leituras', ICON.relogio], ['manutencao', 'Manutenção', ICON.chave], ['enviados', 'Enviados', ICON.lista]];
+  if (!admin()) abas.splice(3, 0, ['maquinas', 'Máquinas', ICON.trator]);
+  var pend = S.fila.length;
+  return '<nav class="menu"><div class="menu-in">' + abas.map(function (a) {
+    var on = t === a[0] || t === 'escolher-' + a[0];
+    return '<button class="aba' + (on ? ' on' : '') + '" data-a="aba" data-t="' + a[0] + '">' + a[2] +
+      (a[0] === 'enviados' && pend ? '<span class="badge">' + pend + '</span>' : '') + a[1] + '</button>';
+  }).join('') + '</div></nav>';
+}
+
+function topoOnline() {
+  var off = !S.online || S.fila.length;
+  var txt = !S.online ? 'Sem internet' : (S.fila.length ? S.fila.length + ' para enviar' : 'Online');
+  return '<button class="online" data-a="atualizar"><span class="ponto' + (off ? ' off' : '') + '"></span>' + txt + '</button>';
+}
+
+function linhaAlerta(a, mostrarFaz) {
+  var m = maquina(a.frota_id); if (!m) return '';
+  return '<button class="linha" data-a="man-maq" data-id="' + m.id + '">' +
+    '<span class="pilula p-' + esc(a.situacao) + '">' + esc(a.situacao) + '</span>' +
+    '<span class="meio"><span class="t1">' + esc(m.patrimonio) + ' · ' + esc(nomeMaq(m)) + '</span>' +
+    '<span class="t2">' + esc(a.servico) + (mostrarFaz ? ' · ' + esc(curtoFaz(a.fazenda_id)) : '') + '</span></span>' +
+    '<span class="prazo' + (a.situacao === 'Vencida' ? ' vencida' : '') + '">' + esc(a.prazo_texto || '') + '</span></button>';
+}
+
+function telaInicio() {
+  var fid = S.perfil.fazenda_id, p = progressoSemana(fid), al = alertasDe(fid);
+  var pct = p.total ? Math.round(100 * p.feitas / p.total) : 0;
+  var ultimoRecebido = D().lancs.filter(function (l) { return l.importado_em; }).map(function (l) { return l.importado_em; }).sort().pop();
+  return '<header class="topo"><div class="topo-linha"><span class="marca">' + ICON.folha + 'Baú Agrícola</span>' + topoOnline() + '</div>' +
+    '<div><div class="ola">' + saudacao() + ', ' + esc(S.perfil.nome) + '</div><div class="sub">' + esc(nomeFaz(fid)) + ' · ' + maquinasDaFazenda(fid).length + ' máquinas</div></div></header>' +
+    '<main><div class="grade2">' +
+    '<button class="atalho verde" data-a="nova-man">' + ICON.chave + 'Lançar manutenção</button>' +
+    '<button class="atalho" data-a="aba" data-t="leituras">' + ICON.relogio + 'Leituras da semana</button></div>' +
+    '<div class="cartao pad" style="flex-direction:row;align-items:center;gap:12px"><div style="flex:1;display:flex;flex-direction:column;gap:6px">' +
+    '<span style="font-size:13px;color:#3E4A59"><b>Leituras desta semana:</b> ' + p.feitas + ' de ' + p.total + '</span>' +
+    '<div class="progresso"><div style="width:' + pct + '%"></div></div></div>' +
+    '<button class="btn-mini" data-a="aba" data-t="leituras">Lançar →</button></div>' +
+    '<section class="cartao"><div class="cab"><h2>Precisa de atenção</h2><span class="peq">na sua fazenda</span></div>' +
+    (al.length ? al.map(function (a) { return linhaAlerta(a); }).join('') : '<div class="vazio">Nada vencido. Tudo em dia ✓</div>') + '</section>' +
+    avisoSemDados() +
+    '<div class="rodape-info">' + ICON.check + (ultimoRecebido ? 'Último lançamento recebido pelo escritório: ' + quando(ultimoRecebido) : 'Escritório atualizado: ' + (D().sinc ? quando(D().sinc.ultima_do_computador) : '—')) + '</div>' +
+    '<div class="rodape-info"><button class="btn-mini" style="background:none;color:#5B6675" data-a="sair">Sair do app</button></div>' +
+    '</main>';
+}
+function avisoSemDados() {
+  if (!S.dados) return '<div class="alerta-box">Sem dados ainda. Abra com internet uma vez para carregar as máquinas.</div>';
+  if (!D().maquinas.length) return '<div class="alerta-box">A lista de máquinas ainda não veio do computador do escritório. Peça ao Gean para clicar em <b>Sincronizar celular</b> no programa.</div>';
+  return '';
+}
+
+function telaGean() {
+  var f = S.fazSel, fazs = fazendasDoApp();
+  var chips = '<button class="chip-faz' + (f == null ? ' on' : '') + '" data-a="faz" data-id="">Todas</button>' +
+    fazs.map(function (z) { return '<button class="chip-faz' + (f === z.id ? ' on' : '') + '" data-a="faz" data-id="' + z.id + '">' + esc(curtoFaz(z.id)) + '</button>'; }).join('');
+  var gerentes = D().perfis.filter(function (p) { return p.papel === 'gerente' && (f == null || p.fazenda_id === f); });
+  var al = alertasDe(f);
+  var feed = lancsVivos().filter(function (l) { return f == null || l.fazenda_id === f; }).slice(0, 15);
+  var sinc = D().sinc && D().sinc.ultima_do_computador;
+  return '<header class="topo"><div class="topo-linha"><span class="marca">' + ICON.folha + 'Baú Agrícola</span>' + topoOnline() + '</div>' +
+    '<div><div class="ola">' + saudacao() + ', ' + esc(S.perfil.nome) + '</div><div class="sub">' + (f == null ? 'Todas as fazendas' : esc(nomeFaz(f))) + ' · computador sincronizado ' + (sinc ? quando(sinc).toLowerCase() : 'nunca') + '</div></div>' +
+    '<div class="chips-faz" role="tablist">' + chips + '</div></header>' +
+    '<main><div class="grade2">' +
+    '<button class="atalho verde" data-a="nova-man">' + ICON.chave + 'Lançar manutenção</button>' +
+    '<button class="atalho" data-a="aba" data-t="leituras">' + ICON.relogio + 'Lançar leituras</button></div>' +
+    '<section class="cartao pad"><h2 style="font-size:15px">Leituras desta semana</h2>' +
+    (gerentes.length ? gerentes.map(function (g) {
+      var p = progressoSemana(g.fazenda_id), ok = p.total && p.feitas >= p.total;
+      var st = p.feitas === 0 ? 'nenhuma ainda' : p.feitas + ' de ' + p.total + ' enviadas';
+      return '<div style="display:flex;align-items:center;gap:10px;min-height:36px"><div style="flex:1;display:flex;flex-direction:column"><span style="font-size:14px;font-weight:600">' + esc(g.nome) + '</span><span class="peq">' + esc(curtoFaz(g.fazenda_id)) + '</span></div>' +
+        '<span class="st" style="font-size:12px;padding:5px 10px;' + (ok ? 'background:#EEF4F0;color:#1E5631' : 'background:#FFF7DB;color:#7A5600') + '">' + st + '</span></div>';
+    }).join('') : '<span class="peq">Nenhum gerente nesta fazenda.</span>') + '</section>' +
+    '<section class="cartao"><div class="cab"><h2 style="font-size:15px">Precisa de atenção</h2><span class="peq">' + al.length + (al.length === 1 ? ' máquina' : ' máquinas') + '</span></div>' +
+    (al.length ? al.map(function (a) { return linhaAlerta(a, f == null); }).join('') : '<div class="vazio">Nada vencido ✓</div>') + '</section>' +
+    '<section class="cartao"><div class="cab"><h2 style="font-size:15px">Últimos lançamentos dos gerentes</h2><button class="btn-mini" data-a="aba" data-t="enviados">Ver todos</button></div>' +
+    (feed.length ? feed.map(itemLanc).join('') : '<div class="vazio">Nenhum lançamento ainda.</div>') + '</section>' +
+    avisoSemDados() +
+    '<div class="rodape-info"><button class="btn-mini" style="background:none;color:#5B6675" data-a="sair">Sair do app</button></div></main>';
+}
+
+function telaEscolherFazenda(destino) {
+  return barra(destino === 'leituras' ? 'Lançar leituras' : 'Lançar manutenção', 'Escolha a fazenda') +
+    '<main><section class="cartao">' + fazendasDoApp().map(function (z) {
+      return '<button class="linha" data-a="escolhe-faz" data-id="' + z.id + '" data-t="' + destino + '"><span class="meio"><span class="t1">' + esc(z.nome) + '</span></span>' + ICON.seta + '</button>';
+    }).join('') + '</section></main>';
+}
+
+function barra(titulo, sub) {
+  return '<header class="barra"><button class="voltar" data-a="voltar" aria-label="Voltar">' + ICON.voltar + '</button>' +
+    '<div style="flex:1;display:flex;flex-direction:column"><h1>' + esc(titulo) + '</h1><span class="sub">' + esc(sub || '') + '</span></div>' + topoOnline().replace('class="online"', 'class="online" style="color:#5B6675"') + '</header>';
+}
+
+/* ---------- leituras da semana ---------- */
+function fidLeitura() { return admin() ? (S.leit.fazenda_id || S.fazSel) : S.perfil.fazenda_id; }
+function maquinasLeitura() {
+  var fid = fidLeitura(), lista = maquinasDaFazenda(fid, true);
+  S.leit.extras.forEach(function (id) { var m = maquina(id); if (m && lista.indexOf(m) < 0) lista.push(m); });
+  return lista;
+}
+function telaLeituras() {
+  var fid = fidLeitura(), lista = maquinasLeitura();
+  var linhas = lista.map(function (m) {
+    var ja = lidaNaSemana(m, fid), ult = ultimaConhecida(m), extra = m.fazenda_atual_id !== fid;
+    return '<div class="lei" id="lei-' + m.id + '"><div class="meio">' +
+      '<span class="nome">' + esc(m.patrimonio) + ' <span>' + esc(nomeMaq(m)) + '</span>' + (extra ? '<span class="tag-out">veio de ' + esc(curtoFaz(m.fazenda_atual_id) || 'outra') + '</span>' : '') + '</span>' +
+      '<span class="t2">Última: ' + fmt(ult) + ' ' + m.unidade + (m.ultima_data ? ' (' + dataBR(m.ultima_data) + ')' : '') + (ja ? ' · <b style="color:#1E6B3A">já lida na semana ✓</b>' : '') + '</span>' +
+      '<span class="msg" id="msg-' + m.id + '"></span></div>' +
+      '<label><span class="sr">Leitura de hoje da ' + esc(m.patrimonio) + '</span><input type="text" inputmode="decimal" placeholder="—" data-in="leit" data-id="' + m.id + '" value="' + esc(S.leit.valores[m.id] || '') + '"></label></div>';
+  }).join('');
+  return barra('Leituras da semana', nomeFaz(fid)) +
+    '<main><p style="margin:0;font-size:13px;color:#3E4A59;line-height:1.45">Digite o horímetro (ou km) de cada máquina. Deixe em branco a que não foi lida.</p>' +
+    '<div class="campo"><label class="lbl" for="leit-data">Data da leitura</label><input class="inp" type="date" id="leit-data" data-in="leit-data" value="' + esc(S.leit.data) + '" max="' + hojeISO() + '"></div>' +
+    avisoSemDados() +
+    '<section class="cartao">' + (linhas || '<div class="vazio">Nenhuma máquina nesta fazenda.</div>') + '</section>' +
+    '<button class="btn2" data-a="chegou">' + ICON.chegou + 'Chegou máquina de outra fazenda</button>' +
+    '<div id="leit-resumo"></div>' +
+    '<button class="btn" id="btn-leit" data-a="enviar-leit" disabled>Enviar leituras</button></main>';
+}
+function avaliarLeitura(m, txt) {
+  if (!txt || !String(txt).trim()) return null;
+  var v = numero(txt), ult = ultimaConhecida(m), un = m.unidade;
+  if (isNaN(v) || v < 0) return { cls: 'ruim', msg: 'Número inválido', erro: true };
+  if (ult != null && v < ult) return { cls: 'ruim', msg: 'Menor que a anterior (' + fmt(ult) + ')', erro: true, v: v };
+  if (ult != null && v === ult) return { cls: 'ok', msg: 'Parada (mesmo número)', v: v };
+  var dif = ult != null ? v - ult : null, r = { cls: 'ok', msg: dif != null ? '+' + fmt(dif) + ' ' + un : 'Primeira leitura', v: v };
+  if (dif != null && dif > (LIMITE_SALTO[un] || 300)) { r.cls = 'conf'; r.msg = 'Subiu ' + fmt(dif) + ' ' + un + ' — confira se está certo'; r.alerta = true; }
+  if (m.proxima_manutencao != null && v >= Number(m.proxima_manutencao)) { r.msg += ' · passou da manutenção (' + fmt(m.proxima_manutencao) + ')'; r.alerta = true; }
+  return r;
+}
+function atualizarLinhaLeitura(id) {
+  var m = maquina(Number(id)); if (!m) return;
+  var r = avaliarLeitura(m, S.leit.valores[id]);
+  var inp = document.querySelector('input[data-in="leit"][data-id="' + id + '"]'), msg = document.getElementById('msg-' + id), row = document.getElementById('lei-' + id);
+  if (!inp) return;
+  inp.className = r ? r.cls : '';
+  row.className = 'lei' + (r && r.erro ? ' ruim' : '');
+  msg.className = r ? (r.erro ? 'msg-ruim' : (r.alerta ? 'msg-alerta' : 'msg-ok')) : '';
+  msg.textContent = r ? r.msg : '';
+}
+function atualizarResumoLeituras() {
+  var lista = maquinasLeitura(), n = 0, erros = [];
+  lista.forEach(function (m) {
+    atualizarLinhaLeitura(m.id);
+    var r = avaliarLeitura(m, S.leit.valores[m.id]);
+    if (r) { n++; if (r.erro) erros.push(m.patrimonio); }
+  });
+  var box = document.getElementById('leit-resumo'), btn = document.getElementById('btn-leit');
+  if (!box) return;
+  box.innerHTML = erros.length ? '<div class="erro-box"><b>' + erros.length + (erros.length === 1 ? ' leitura com problema: ' : ' leituras com problema: ') + '</b>' + esc(erros.join(', ')) + '. Corrija antes de enviar.</div>' : '';
+  btn.disabled = !n || erros.length > 0 || !S.leit.data;
+  btn.textContent = n ? 'Enviar ' + n + (n === 1 ? ' leitura' : ' leituras') : 'Enviar leituras';
+}
+function enviarLeituras(btn) {
+  var fid = fidLeitura(), linhas = [];
+  maquinasLeitura().forEach(function (m) {
+    var r = avaliarLeitura(m, S.leit.valores[m.id]);
+    if (r && !r.erro) linhas.push({ tipo: 'leitura', fazenda_id: fid, frota_id: m.id, data: S.leit.data, leitura: r.v, unidade: m.unidade,
+      observacao: m.fazenda_atual_id !== fid ? 'Máquina chegou de ' + (nomeFaz(m.fazenda_atual_id) || 'outra fazenda') : null });
+  });
+  if (!linhas.length) return;
+  btn.disabled = true; btn.textContent = 'Enviando…';
+  lancar(linhas).then(function (r) {
+    S.leit.valores = {}; S.leit.extras = [];
+    aviso(r.enviado ? linhas.length + (linhas.length === 1 ? ' leitura enviada ✓' : ' leituras enviadas ✓') : 'Sem internet: guardado no celular. Envia sozinho quando voltar o sinal.', 4500);
+    ir('inicio');
+  }).catch(function (e) { btn.disabled = false; atualizarResumoLeituras(); aviso('Não deu certo: ' + e.message, 6000); });
+}
+
+/* ---------- manutenção ---------- */
+function novaManutencao(frotaId, fid) {
+  var m = frotaId ? maquina(frotaId) : null;
+  S.man = { fazenda_id: fid || (admin() ? (S.fazSel || (m && m.fazenda_atual_id)) : S.perfil.fazenda_id) || null, frota_id: m ? m.id : null, data: hojeISO(),
+    leitura: '', servicos: [], insumos: [], proxima: '', obs: '', corrige_id: null, salvando: false };
+}
+function telaManutencao() {
+  var F = S.man, m = F.frota_id ? maquina(F.frota_id) : null, un = m ? m.unidade : 'h';
+  var corr = !!F.corrige_id;
+  var nomes = D().servicos.map(function (s) { return s.nome; });
+  F.servicos.forEach(function (s) { if (nomes.indexOf(s) < 0) nomes.push(s); });
+  var estoqueFaz = D().estoque.filter(function (e) { return e.fazenda_id === F.fazenda_id; });
+  var ins = F.insumos.map(function (i, k) {
+    var e = i.insumo_id ? estoqueFaz.filter(function (x) { return x.insumo_id === i.insumo_id; })[0] : null;
+    return '<div style="display:flex;align-items:center;gap:8px"><div style="flex:1;display:flex;flex-direction:column;gap:2px;min-width:0">' +
+      '<span style="font-size:14px;font-weight:600">' + esc(i.descricao) + '</span>' +
+      '<span class="peq">' + (i.insumo_id ? 'Estoque na fazenda: ' + (e ? fmt(e.saldo) + ' ' + esc(e.unidade || '') : '—') : '<b style="color:#A6450B">peça nova, fora do estoque</b>') + '</span></div>' +
+      '<button class="step" data-a="qtd" data-k="' + k + '" data-d="-1" aria-label="Diminuir">−</button>' +
+      '<input class="qtd" inputmode="decimal" data-in="qtd" data-k="' + k + '" value="' + esc(String(i.qtd).replace('.', ',')) + '" aria-label="Quantidade">' +
+      '<span class="peq" style="min-width:18px">' + esc(i.unidade || '') + '</span>' +
+      '<button class="step" data-a="qtd" data-k="' + k + '" data-d="1" aria-label="Aumentar">+</button></div>';
+  }).join('');
+  var ult = m ? ultimaConhecida(m) : null;
+  return barra(corr ? 'Corrigir manutenção' : 'Lançar manutenção', nomeFaz(F.fazenda_id)) +
+    '<main>' + (corr ? '<div class="alerta-box">Você está <b>corrigindo</b> um lançamento. O Gean vai ver que foi corrigido e o que era antes.</div>' : '') +
+    avisoSemDados() +
+    '<div class="campo"><span class="lbl">Máquina</span><button class="seletor' + (m ? '' : ' vazio-sel') + '" data-a="escolher-maq" ' + (corr ? 'disabled' : '') + '>' +
+    '<span style="flex:1;display:flex;flex-direction:column;gap:2px">' + (m ? '<span style="font-size:16px;font-weight:700">' + esc(m.patrimonio) + ' · ' + esc(nomeMaq(m)) + '</span><span class="t2">Última leitura: ' + fmt(ult) + ' ' + un + (m.ultima_data ? ' (' + dataBR(m.ultima_data) + ')' : '') + '</span>' : '<span style="font-size:16px">Toque para escolher a máquina</span>') +
+    '</span>' + ICON.seta + '</button></div>' +
+    '<div class="grade2"><div class="campo"><label class="lbl" for="man-data">Data</label><input class="inp" type="date" id="man-data" data-in="man" data-f="data" value="' + esc(F.data) + '" max="' + hojeISO() + '"></div>' +
+    '<div class="campo"><label class="lbl" for="man-lei">' + (un === 'km' ? 'Hodômetro (km)' : 'Horímetro (h)') + '</label><input class="inp" id="man-lei" inputmode="decimal" data-in="man" data-f="leitura" value="' + esc(F.leitura) + '" placeholder="' + (ult != null ? fmt(ult) : '') + '"></div></div>' +
+    '<div class="msg-ruim" id="man-lei-msg"></div>' +
+    '<div class="campo"><span class="lbl">O que foi feito</span><div class="chips">' +
+    nomes.map(function (n) { return '<button class="chip' + (F.servicos.indexOf(n) >= 0 ? ' on' : '') + '" data-a="serv" data-n="' + esc(n) + '">' + esc(n) + '</button>'; }).join('') +
+    '<button class="chip" data-a="serv-outro">Outro…</button></div></div>' +
+    '<section class="cartao pad"><div style="display:flex;justify-content:space-between;align-items:baseline"><h2 style="font-size:15px">Peças e óleo usados</h2><span class="peq">dá baixa no estoque</span></div>' +
+    ins + '<button class="add" data-a="add-insumo">+ Adicionar peça ou óleo (da lista ou digitar nova)</button></section>' +
+    '<div class="campo"><label class="lbl" for="man-prox">Próxima manutenção em (' + un + ') — opcional</label><input class="inp" id="man-prox" inputmode="decimal" data-in="man" data-f="proxima" value="' + esc(F.proxima) + '" placeholder="' + (m && m.proxima_manutencao != null ? 'hoje está em ' + fmt(m.proxima_manutencao) : 'ex.: ' + (ult != null ? fmt(Math.round(ult + (un === 'km' ? 10000 : 250))) : '')) + '"></div>' +
+    '<div class="campo"><label class="lbl" for="man-obs">Observação (opcional)</label><textarea class="inp" id="man-obs" rows="3" data-in="man" data-f="obs">' + esc(F.obs) + '</textarea></div>' +
+    '<div id="man-erro"></div>' +
+    '<button class="btn" data-a="salvar-man"' + (F.salvando ? ' disabled' : '') + '>' + (F.salvando ? 'Enviando…' : (corr ? 'Salvar correção' : 'Salvar manutenção')) + '</button></main>';
+}
+function salvarManutencao() {
+  var F = S.man, m = F.frota_id ? maquina(F.frota_id) : null, erros = [];
+  if (!m) erros.push('Escolha a máquina.');
+  if (!F.data) erros.push('Informe a data.');
+  if (!F.servicos.length) erros.push('Marque pelo menos um serviço em "O que foi feito".');
+  var lei = numero(F.leitura), prox = numero(F.proxima);
+  if (isNaN(lei)) erros.push('Leitura inválida.');
+  if (isNaN(prox)) erros.push('Próxima manutenção inválida.');
+  if (m && lei != null && !isNaN(lei) && !F.corrige_id) { var ult = ultimaConhecida(m); if (ult != null && lei < ult) erros.push('A leitura está menor que a última (' + fmt(ult) + ' ' + m.unidade + ').'); }
+  if (prox != null && lei == null) erros.push('Para informar a próxima manutenção, preencha também a leitura de hoje.');
+  if (prox != null && lei != null && prox <= lei) erros.push('A próxima manutenção precisa ser maior que a leitura de hoje.');
+  var box = document.getElementById('man-erro');
+  if (erros.length) { box.innerHTML = '<div class="erro-box">' + erros.map(esc).join('<br>') + '</div>'; box.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+  var linha = { tipo: 'manutencao', fazenda_id: F.fazenda_id, frota_id: m.id, data: F.data, leitura: lei, unidade: m.unidade,
+    proxima_manutencao: prox, servicos: F.servicos.slice(), observacao: F.obs.trim() || null, corrige_id: F.corrige_id || null,
+    insumos: F.insumos.filter(function (i) { return Number(i.qtd) > 0; }).map(function (i) { return { insumo_id: i.insumo_id || null, descricao: i.descricao, quantidade: Number(i.qtd), unidade: i.unidade || 'un' }; }) };
+  F.salvando = true; render();
+  lancar([linha]).then(function (r) {
+    S.man = null;
+    aviso(r.enviado ? (linha.corrige_id ? 'Correção enviada ✓' : 'Manutenção enviada ao escritório ✓') : 'Sem internet: guardado no celular. Envia sozinho quando voltar o sinal.', 4500);
+    ir(linha.corrige_id ? 'enviados' : 'inicio');
+  }).catch(function (e) { F.salvando = false; render(); var b = document.getElementById('man-erro'); if (b) b.innerHTML = '<div class="erro-box">Não deu certo: ' + esc(e.message) + '</div>'; });
+}
+
+/* ---------- máquinas ---------- */
+function telaMaquinas() {
+  var fid = S.perfil.fazenda_id, lista = maquinasDaFazenda(fid);
+  return barra('Máquinas', nomeFaz(fid)) + '<main>' + avisoSemDados() + '<section class="cartao">' + lista.map(function (m) {
+    var a = alertasDe(fid).filter(function (x) { return x.frota_id === m.id; })[0];
+    return '<button class="linha" data-a="maq-acoes" data-id="' + m.id + '"><span class="meio"><span class="t1">' + esc(m.patrimonio) + ' · ' + esc(nomeMaq(m)) + '</span>' +
+      '<span class="t2">Última: ' + fmt(ultimaConhecida(m)) + ' ' + m.unidade + (m.ultima_data ? ' (' + dataBR(m.ultima_data) + ')' : '') +
+      (m.proxima_manutencao != null ? ' · próxima: ' + fmt(m.proxima_manutencao) : '') + '</span></span>' +
+      (a ? '<span class="pilula p-' + esc(a.situacao) + '">' + esc(a.situacao) + '</span>' : '') + ICON.seta + '</button>';
+  }).join('') + '</section></main>';
+}
+
+/* ---------- enviados (histórico + correções) ---------- */
+var ROTULO = { fila: 'No celular, falta enviar', pendente: 'Enviado · aguardando escritório', importado: 'Recebido pelo escritório ✓', rejeitado: 'Não entrou', substituido: 'Corrigido depois' };
+function descLanc(l) {
+  var m = maquina(l.frota_id), pat = m ? m.patrimonio : ('máquina ' + l.frota_id), un = l.unidade || '';
+  if (l.tipo === 'leitura') return 'leitura da ' + esc(pat) + ': <b>' + fmt(l.leitura) + ' ' + un + '</b>';
+  var serv = (l.servicos || []).join(', ');
+  return 'manutenção da ' + esc(pat) + (serv ? ' (' + esc(serv) + ')' : '') + (l.leitura != null ? ' com ' + fmt(l.leitura) + ' ' + un : '');
+}
+function itemLanc(l) {
+  var orig = l.corrige_id ? lancsVivos().filter(function (x) { return x.id === l.corrige_id; })[0] : null;
+  var jaCorrigido = lancsVivos().some(function (x) { return x.corrige_id === l.id && x.status !== 'rejeitado'; });
+  var pode = (l.status === 'pendente' || l.status === 'importado') && !jaCorrigido && (admin() || l.criado_por === (S.sessao && S.sessao.uid));
+  var nome = l.criado_por_nome || '—';
+  return '<div class="linha" style="align-items:flex-start"><span class="ini">' + esc(nome.charAt(0).toUpperCase()) + '</span>' +
+    '<span class="meio">' + (l.corrige_id ? '<span class="tag-cor">CORREÇÃO</span>' : '') +
+    '<span style="font-size:14px"><b>' + esc(nome) + '</b> ' + (l.corrige_id ? 'corrigiu a ' : 'lançou ') + descLanc(l) + '</span>' +
+    (orig ? '<span class="t2">Antes era: ' + descLanc(orig) + '</span>' : '') +
+    (l.observacao ? '<span class="t2">“' + esc(l.observacao) + '”</span>' : '') +
+    (l.insumos && l.insumos.length ? '<span class="t2">Peças: ' + l.insumos.map(function (i) { return esc(i.descricao) + ' ' + fmt(i.quantidade) + ' ' + esc(i.unidade || ''); }).join('; ') + '</span>' : '') +
+    '<span class="t2">' + quando(l.criado_em) + ' · ' + esc(curtoFaz(l.fazenda_id)) + ' · data ' + dataBR(l.data) + '</span>' +
+    '<span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px"><span class="st st-' + l.status + '">' + (ROTULO[l.status] || l.status) + '</span>' +
+    (pode ? '<button class="btn-mini" data-a="corrigir" data-id="' + l.id + '">Corrigir</button>' : '') +
+    (l.status === 'rejeitado' && !admin() ? '<button class="btn-mini" data-a="de-novo" data-id="' + l.id + '">Lançar de novo</button>' : '') + '</span>' +
+    (l.status === 'rejeitado' && l.motivo ? '<span class="msg-ruim">Motivo: ' + esc(l.motivo) + '</span>' : '') +
+    (l.erroFila ? '<span class="msg-ruim">Erro: ' + esc(l.erroFila) + '</span>' : '') +
+    '</span></div>';
+}
+function telaEnviados() {
+  var lista = lancsVivos();
+  if (S.filtroMaq) lista = lista.filter(function (l) { return l.frota_id === S.filtroMaq; });
+  var m = S.filtroMaq ? maquina(S.filtroMaq) : null;
+  return barra(admin() ? 'Lançamentos dos gerentes' : 'Meus lançamentos', m ? m.patrimonio + ' · ' + nomeMaq(m) : 'últimos enviados') + '<main>' +
+    (m ? '<button class="btn-mini" data-a="limpa-filtro">Mostrar todas as máquinas</button>' : '') +
+    (S.fila.length ? '<div class="alerta-box">' + S.fila.length + ' lançamento(s) guardado(s) no celular. Vão sozinhos quando tiver internet. <button class="btn-mini" data-a="atualizar">Tentar agora</button></div>' : '') +
+    '<section class="cartao">' + (lista.length ? lista.map(itemLanc).join('') : '<div class="vazio">Nada enviado ainda.</div>') + '</section></main>';
+}
+function corrigir(id) {
+  var l = lancsVivos().filter(function (x) { return x.id === id; })[0]; if (!l) return;
+  if (l.tipo === 'leitura') { S.folha = { tipo: 'corr-leit', lanc: l }; render(); return; }
+  S.man = { fazenda_id: l.fazenda_id, frota_id: l.frota_id, data: l.data, leitura: l.leitura != null ? fmt(l.leitura) : '', servicos: (l.servicos || []).slice(),
+    insumos: (l.insumos || []).map(function (i) { return { insumo_id: i.insumo_id, descricao: i.descricao, unidade: i.unidade, qtd: i.quantidade }; }),
+    proxima: l.proxima_manutencao != null ? fmt(l.proxima_manutencao) : '', obs: l.observacao || '', corrige_id: l.id, salvando: false };
+  ir('manutencao');
+}
+function deNovo(id) {
+  var l = lancsVivos().filter(function (x) { return x.id === id; })[0]; if (!l) return;
+  if (l.tipo === 'leitura') { S.leit.valores = {}; S.leit.valores[l.frota_id] = fmt(l.leitura); S.leit.data = l.data; if (maquina(l.frota_id) && maquina(l.frota_id).fazenda_atual_id !== l.fazenda_id) S.leit.extras.push(l.frota_id); ir('leituras'); return; }
+  corrigir(id); S.man.corrige_id = null; render();
+}
+
+/* ---------- folhas (escolhas que abrem de baixo) ---------- */
+function folha() {
+  var f = S.folha; if (!f) return '';
+  var corpo = '', titulo = '';
+  if (f.tipo === 'maq' || f.tipo === 'chegou') {
+    titulo = f.tipo === 'chegou' ? 'Qual máquina chegou?' : 'Escolha a máquina';
+    var fid = f.tipo === 'chegou' ? fidLeitura() : S.man.fazenda_id;
+    var lista = f.todas || f.tipo === 'chegou' ? D().maquinas.slice() : maquinasDaFazenda(fid);
+    if (f.tipo === 'chegou') lista = lista.filter(function (m) { return maquinasLeitura().indexOf(m) < 0; });
+    var b = (f.busca || '').toLowerCase();
+    if (b) lista = lista.filter(function (m) { return (m.patrimonio + ' ' + m.equipamento).toLowerCase().indexOf(b) >= 0; });
+    corpo = '<input class="inp" data-in="busca" placeholder="Procurar (ex.: TR-12, Fendt)" value="' + esc(f.busca || '') + '">' +
+      lista.map(function (m) {
+        return '<button class="opcao" data-a="' + (f.tipo === 'chegou' ? 'chegou-maq' : 'pega-maq') + '" data-id="' + m.id + '"><span class="meio"><b>' + esc(m.patrimonio) + ' · ' + esc(nomeMaq(m)) + '</b>' +
+          '<span class="t2">' + esc(curtoFaz(m.fazenda_atual_id) || 'sem fazenda') + ' · última ' + fmt(ultimaConhecida(m)) + ' ' + m.unidade + '</span></span></button>';
+      }).join('') +
+      (f.tipo === 'maq' && !f.todas ? '<button class="add" data-a="maq-todas">A máquina não está na lista (veio de outra fazenda)</button>' : '');
+  } else if (f.tipo === 'insumo') {
+    titulo = 'Peça ou óleo';
+    var est = D().estoque.filter(function (e) { return e.fazenda_id === S.man.fazenda_id; });
+    var bb = (f.busca || '').toLowerCase();
+    if (bb) est = est.filter(function (e) { return (e.descricao || '').toLowerCase().indexOf(bb) >= 0; });
+    corpo = '<input class="inp" data-in="busca" placeholder="Procurar no estoque da fazenda" value="' + esc(f.busca || '') + '">' +
+      (est.length ? est.map(function (e) {
+        return '<button class="opcao" data-a="pega-insumo" data-id="' + e.insumo_id + '"><span class="meio"><b>' + esc(e.descricao) + '</b><span class="t2">Estoque: ' + fmt(e.saldo) + ' ' + esc(e.unidade || '') + '</span></span></button>';
+      }).join('') : '<span class="peq">Nada no estoque com esse nome.</span>') +
+      '<div class="cartao pad" style="margin-top:6px"><b style="font-size:14px">Não está na lista? Digite a peça nova</b>' +
+      '<input class="inp" id="nova-desc" placeholder="Nome da peça (ex.: correia do alternador)" value="' + esc(f.busca || '') + '">' +
+      '<div class="grade2"><input class="inp" id="nova-qtd" inputmode="decimal" placeholder="Quantidade" value="1">' +
+      '<select class="inp" id="nova-un"><option value="un">unidade</option><option value="L">litro (L)</option><option value="kg">kg</option><option value="m">metro</option></select></div>' +
+      '<button class="btn2" data-a="nova-peca">Adicionar peça nova</button><span class="peq">Ela não baixa do estoque. O Gean vê a lista de peças novas no computador.</span></div>';
+  } else if (f.tipo === 'outro') {
+    titulo = 'Outro serviço';
+    corpo = '<input class="inp" id="outro-serv" placeholder="O que foi feito? (ex.: troca da correia)"><button class="btn" data-a="outro-ok">Adicionar</button>';
+  } else if (f.tipo === 'corr-leit') {
+    var l = f.lanc, mm = maquina(l.frota_id);
+    titulo = 'Corrigir leitura';
+    corpo = '<div class="alerta-box">Era <b>' + fmt(l.leitura) + ' ' + esc(l.unidade) + '</b> na ' + esc(mm ? mm.patrimonio : '') + ' em ' + dataBR(l.data) + '. O Gean vai ver que foi corrigido.</div>' +
+      '<div class="campo"><label class="lbl" for="corr-val">Leitura certa (' + esc(l.unidade) + ')</label><input class="inp" id="corr-val" inputmode="decimal" value="' + esc(fmt(l.leitura)) + '"></div>' +
+      '<div class="campo"><label class="lbl" for="corr-data">Data</label><input class="inp" type="date" id="corr-data" value="' + esc(l.data) + '" max="' + hojeISO() + '"></div>' +
+      '<div class="campo"><label class="lbl" for="corr-obs">Por que corrigiu? (opcional)</label><input class="inp" id="corr-obs" placeholder="ex.: digitei errado"></div>' +
+      '<div id="corr-erro"></div><button class="btn" data-a="corr-leit-ok">Enviar correção</button>';
+  } else if (f.tipo === 'maq-acoes') {
+    var m3 = maquina(f.id); titulo = m3.patrimonio + ' · ' + nomeMaq(m3);
+    corpo = '<button class="btn" data-a="man-maq" data-id="' + m3.id + '">Lançar manutenção desta máquina</button>' +
+      '<button class="btn2" data-a="ver-maq" data-id="' + m3.id + '">Ver lançamentos desta máquina</button>';
+  }
+  return '<div class="fundo-folha" data-a="fecha-fundo"><div class="folha" role="dialog" aria-label="' + esc(titulo) + '"><div class="folha-cab"><h3>' + esc(titulo) + '</h3><button class="fechar" data-a="fecha">Fechar</button></div><div class="folha-corpo">' + corpo + '</div></div></div>';
+}
+function reabrirBusca() {
+  var el = document.querySelector('[data-in="busca"]'); if (el) { el.focus(); var v = el.value; el.value = ''; el.value = v; }
+}
+
+/* ---------------- ações ---------------- */
+var A = {
+  aba: function (el) {
+    var t = el.dataset.t;
+    if (t === 'manutencao' && (!S.man || S.man.corrige_id)) novaManutencao();
+    if (t === 'enviados') S.filtroMaq = null;
+    ir(t);
+  },
+  voltar: function () { if (history.length > 1) history.back(); else ir('inicio'); },
+  atualizar: function () { aviso('Atualizando…', 1500); sincronizarTudo(true); },
+  sair: function () { if (confirm('Sair do app neste celular?')) { sair(); } },
+  faz: function (el) { S.fazSel = el.dataset.id ? Number(el.dataset.id) : null; S.leit.fazenda_id = null; S.leit.valores = {}; S.leit.extras = []; render(); },
+  'escolhe-faz': function (el) {
+    var id = Number(el.dataset.id);
+    if (el.dataset.t === 'leituras') { S.leit.fazenda_id = id; S.leit.valores = {}; S.leit.extras = []; }
+    else { if (!S.man) novaManutencao(); S.man.fazenda_id = id; }
+    render();
+  },
+  'nova-man': function () { novaManutencao(); ir('manutencao'); },
+  'man-maq': function (el) { var m = maquina(Number(el.dataset.id)); S.folha = null; novaManutencao(m.id, admin() ? m.fazenda_atual_id : null); ir('manutencao'); },
+  'maq-acoes': function (el) { S.folha = { tipo: 'maq-acoes', id: Number(el.dataset.id) }; render(); },
+  'ver-maq': function (el) { S.folha = null; S.filtroMaq = Number(el.dataset.id); ir('enviados'); },
+  'limpa-filtro': function () { S.filtroMaq = null; render(); },
+  'escolher-maq': function () { S.folha = { tipo: 'maq' }; render(); },
+  'maq-todas': function () { S.folha.todas = true; render(); },
+  'pega-maq': function (el) { S.man.frota_id = Number(el.dataset.id); S.folha = null; render(); },
+  chegou: function () { S.folha = { tipo: 'chegou' }; render(); },
+  'chegou-maq': function (el) { S.leit.extras.push(Number(el.dataset.id)); S.folha = null; render(); var i = document.querySelector('input[data-in="leit"][data-id="' + el.dataset.id + '"]'); if (i) i.focus(); },
+  serv: function (el) { var n = el.dataset.n, s = S.man.servicos, k = s.indexOf(n); if (k >= 0) s.splice(k, 1); else s.push(n); render(); },
+  'serv-outro': function () { S.folha = { tipo: 'outro' }; render(); var i = document.getElementById('outro-serv'); if (i) i.focus(); },
+  'outro-ok': function () { var v = document.getElementById('outro-serv').value.trim(); if (v && S.man.servicos.indexOf(v) < 0) S.man.servicos.push(v); S.folha = null; render(); },
+  'add-insumo': function () { S.folha = { tipo: 'insumo' }; render(); },
+  'pega-insumo': function (el) {
+    var id = Number(el.dataset.id), e = D().estoque.filter(function (x) { return x.insumo_id === id && x.fazenda_id === S.man.fazenda_id; })[0];
+    var ja = S.man.insumos.filter(function (i) { return i.insumo_id === id; })[0];
+    if (ja) ja.qtd = Number(ja.qtd) + 1; else S.man.insumos.push({ insumo_id: id, descricao: e.descricao, unidade: e.unidade, qtd: 1 });
+    S.folha = null; render();
+  },
+  'nova-peca': function () {
+    var d = document.getElementById('nova-desc').value.trim(), q = numero(document.getElementById('nova-qtd').value), u = document.getElementById('nova-un').value;
+    if (!d) { aviso('Escreva o nome da peça.'); return; }
+    if (!q || isNaN(q) || q <= 0) { aviso('Quantidade inválida.'); return; }
+    S.man.insumos.push({ insumo_id: null, descricao: d, unidade: u, qtd: q }); S.folha = null; render();
+  },
+  qtd: function (el) {
+    var i = S.man.insumos[Number(el.dataset.k)]; i.qtd = Math.max(0, Math.round((Number(i.qtd) + Number(el.dataset.d)) * 100) / 100);
+    if (i.qtd === 0) S.man.insumos.splice(Number(el.dataset.k), 1);
+    render();
+  },
+  'salvar-man': salvarManutencao,
+  'enviar-leit': function (el) { enviarLeituras(el); },
+  corrigir: function (el) { corrigir(el.dataset.id); },
+  'de-novo': function (el) { deNovo(el.dataset.id); },
+  'corr-leit-ok': function (el) {
+    var l = S.folha.lanc, v = numero(document.getElementById('corr-val').value), d = document.getElementById('corr-data').value, o = document.getElementById('corr-obs').value.trim();
+    var box = document.getElementById('corr-erro');
+    if (v == null || isNaN(v) || v < 0) { box.innerHTML = '<div class="erro-box">Leitura inválida.</div>'; return; }
+    if (v === Number(l.leitura) && d === l.data) { box.innerHTML = '<div class="erro-box">Nada mudou.</div>'; return; }
+    el.disabled = true; el.textContent = 'Enviando…';
+    lancar([{ tipo: 'leitura', fazenda_id: l.fazenda_id, frota_id: l.frota_id, data: d, leitura: v, unidade: l.unidade, corrige_id: l.id, observacao: o || null }])
+      .then(function (r) { S.folha = null; aviso(r.enviado ? 'Correção enviada ✓' : 'Sem internet: guardado no celular.'); render(); })
+      .catch(function (e) { el.disabled = false; el.textContent = 'Enviar correção'; box.innerHTML = '<div class="erro-box">' + esc(e.message) + '</div>'; });
+  },
+  fecha: function () { S.folha = null; render(); },
+  'fecha-fundo': function (el, ev) { if (ev.target === el) { S.folha = null; render(); } }
+};
+
+document.addEventListener('click', function (ev) {
+  var el = ev.target.closest('[data-a]'); if (!el) return;
+  var f = A[el.dataset.a]; if (!f) return;
+  if (el.dataset.a !== 'fecha-fundo') ev.preventDefault();
+  f(el, ev);
+});
+document.addEventListener('input', function (ev) {
+  var el = ev.target, t = el.dataset && el.dataset.in; if (!t) return;
+  if (t === 'leit') { S.leit.valores[el.dataset.id] = el.value; atualizarResumoLeituras(); }
+  else if (t === 'leit-data') { S.leit.data = el.value; atualizarResumoLeituras(); }
+  else if (t === 'man') { S.man[el.dataset.f] = el.value; if (el.dataset.f === 'leitura') checarLeituraMan(); }
+  else if (t === 'qtd') { var q = numero(el.value); if (q != null && !isNaN(q)) S.man.insumos[Number(el.dataset.k)].qtd = q; }
+  else if (t === 'busca') { S.folha.busca = el.value; render(); reabrirBusca(); }
+});
+function checarLeituraMan() {
+  var m = S.man.frota_id ? maquina(S.man.frota_id) : null, el = document.getElementById('man-lei-msg'); if (!el || !m || S.man.corrige_id) return;
+  var v = numero(S.man.leitura), ult = ultimaConhecida(m);
+  el.textContent = isNaN(v) ? 'Número inválido' : (v != null && ult != null && v < ult ? 'Menor que a última leitura (' + fmt(ult) + ')' : '');
+}
+document.addEventListener('submit', function (ev) {
+  if (ev.target.id !== 'form-login') return;
+  ev.preventDefault();
+  var u = document.getElementById('usu').value, s = document.getElementById('sen').value, err = document.getElementById('login-erro'), b = document.getElementById('btn-entrar');
+  if (!u.trim() || !s) { err.textContent = 'Preencha usuário e senha.'; return; }
+  b.disabled = true; b.textContent = 'Entrando…'; err.textContent = '';
+  entrar(u, s).then(function () { S.fazSel = null; location.hash = 'inicio'; render(); return sincronizarTudo(); })
+    .catch(function (e) {
+      b.disabled = false; b.textContent = 'Entrar';
+      err.textContent = e.semInternet ? 'Sem internet. Para entrar a primeira vez precisa de sinal.' : (/invalid|credentials|400/i.test(e.message + e.status) ? 'Usuário ou senha errados.' : e.message);
+    });
+});
+window.addEventListener('hashchange', function () { S.folha = null; render(); window.scrollTo(0, 0); });
+
+/* ---------------- sincronização do celular ---------------- */
+var ultimaAtualizacao = 0;
+function sincronizarTudo(forcar) {
+  if (!S.sessao) return Promise.resolve();
+  if (!forcar && Date.now() - ultimaAtualizacao < 20000) return Promise.resolve();
+  ultimaAtualizacao = Date.now();
+  return enviarFila()
+    .then(function (n) { if (n) aviso(n + ' lançamento(s) guardado(s) foram enviados ✓'); return carregar(); })
+    .catch(function (e) { if (!e.semInternet && e.status !== 401) aviso('Erro: ' + e.message, 5000); })
+    .then(function () { if (!document.querySelector('.folha') && tela() !== 'leituras' && tela() !== 'manutencao') render(); else atualizarTopo(); });
+}
+function atualizarTopo() { document.querySelectorAll('.online').forEach(function (el) { var d = document.createElement('div'); d.innerHTML = topoOnline(); el.replaceWith(d.firstChild); }); }
+window.addEventListener('online', function () { S.online = true; sincronizarTudo(true); });
+window.addEventListener('offline', function () { S.online = false; atualizarTopo(); });
+document.addEventListener('visibilitychange', function () { if (!document.hidden) sincronizarTudo(); });
+setInterval(function () { if (!document.hidden) sincronizarTudo(); }, 120000);
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+render();
+sincronizarTudo(true);

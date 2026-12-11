@@ -1,0 +1,37 @@
+plugins { id 'com.android.application' }
+
+// Versão do APK. Só precisa mudar quando mudar algo do APK em si (ícone, nome...).
+// As telas do app vêm do site e se atualizam sozinhas.
+def versao = 1
+def versaoNome = "1.0"
+
+android {
+    namespace 'com.bauagricola.manutencao'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.bauagricola.manutencao'
+        minSdk 24
+        targetSdk 34
+        versionCode versao
+        versionName versaoNome
+    }
+    signingConfigs {
+        release {
+            storeFile file(System.getenv("ANDROID_KEYSTORE") ?: "chave.p12")
+            storePassword System.getenv("ANDROID_KEY_PASSWORD")
+            keyAlias "bauagricola"
+            keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+            storeType "pkcs12"
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

@@ -1,0 +1,4 @@
+*.p12
+*.jks
+android/app/build/
+android/.gradle/

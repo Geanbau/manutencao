@@ -6,7 +6,10 @@
 var SUPABASE_URL = 'https://ikctmapqmjfcmxmllvnz.supabase.co';
 var SUPABASE_KEY = 'sb_publishable_-3Pc3iKVVPlM_Br6ypHxwg_u75ox4Q8'; // chave pública (segura com as regras do banco)
 var DOMINIO = 'bauagricola.example';
-var LIMITE_SALTO = { h: 300, km: 8000 }; // acima disso numa leitura, pede para conferir
+var LIMITE_SALTO = { h: 300, km: 8000 };
+var LINK_APK = 'https://github.com/Geanbau/manutencao/releases/latest/download/BauAgricola-Manutencao.apk';
+var DENTRO_DO_APK = /BauAgricolaApp/.test(navigator.userAgent);
+function linkApk(escuro) { return DENTRO_DO_APK ? '' : '<a href="' + LINK_APK + '" style="font-size:13px;font-weight:600;' + (escuro ? 'color:#9FE0B4' : 'color:#1E6B3A') + '">⬇ Baixar app para Android (APK)</a>'; } // acima disso numa leitura, pede para conferir
 
 var S = {
   sessao: ler('sessao'), perfil: ler('perfil'), dados: ler('dados') || null,
@@ -282,7 +285,7 @@ function telaLogin() {
     '<div class="campo"><label class="lbl" for="sen">Senha</label><input class="inp" id="sen" type="password" autocomplete="current-password"></div>' +
     '<div id="login-erro" class="msg-ruim"></div>' +
     '<button class="btn" id="btn-entrar" type="submit">Entrar</button></form>' +
-    '<p style="font-size:12px">Esqueceu a senha? Fale com o Gean.</p></div>';
+    '<p style="font-size:12px">Esqueceu a senha? Fale com o Gean.</p>' + linkApk(true) + '</div>';
 }
 
 function menu(t) {
@@ -328,7 +331,7 @@ function telaInicio() {
     (al.length ? al.map(function (a) { return linhaAlerta(a); }).join('') : '<div class="vazio">Nada vencido. Tudo em dia ✓</div>') + '</section>' +
     avisoSemDados() +
     '<div class="rodape-info">' + ICON.check + (ultimoRecebido ? 'Último lançamento recebido pelo escritório: ' + quando(ultimoRecebido) : 'Escritório atualizado: ' + (D().sinc ? quando(D().sinc.ultima_do_computador) : '—')) + '</div>' +
-    '<div class="rodape-info"><button class="btn-mini" style="background:none;color:#5B6675" data-a="sair">Sair do app</button></div>' +
+    '<div class="rodape-info" style="justify-content:space-between"><button class="btn-mini" style="background:none;color:#5B6675" data-a="sair">Sair do app</button>' + linkApk() + '</div>' +
     '</main>';
 }
 function avisoSemDados() {
@@ -364,7 +367,7 @@ function telaGean() {
     '<section class="cartao"><div class="cab"><h2 style="font-size:15px">Últimos lançamentos dos gerentes</h2><button class="btn-mini" data-a="aba" data-t="enviados">Ver todos</button></div>' +
     (feed.length ? feed.map(itemLanc).join('') : '<div class="vazio">Nenhum lançamento ainda.</div>') + '</section>' +
     avisoSemDados() +
-    '<div class="rodape-info"><button class="btn-mini" style="background:none;color:#5B6675" data-a="sair">Sair do app</button></div></main>';
+    '<div class="rodape-info" style="justify-content:space-between"><button class="btn-mini" style="background:none;color:#5B6675" data-a="sair">Sair do app</button>' + linkApk() + '</div></main>';
 }
 
 function telaEscolherFazenda(destino) {

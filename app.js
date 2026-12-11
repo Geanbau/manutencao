@@ -114,6 +114,7 @@ function entrar(usuario, senha) {
 }
 function sair(silencioso) {
   S.sessao = null; S.perfil = null; S.dados = null;
+  Object.keys(localStorage).forEach(function (k) { if (k.indexOf('bau_hist_') === 0) localStorage.removeItem(k); }); HIST = {};
   ['sessao', 'perfil', 'dados'].forEach(function (k) { localStorage.removeItem('bau_' + k); });
   if (!silencioso) render();
 }
@@ -248,6 +249,8 @@ function fazendasDoApp() { return D().fazendas.filter(function (f) { return f.us
 
 /* ---------------- telas ---------------- */
 function tela() { return (location.hash || '#inicio').slice(1).split('?')[0] || 'inicio'; }
+function paramHash(k) { var m = (location.hash || '').match(new RegExp('[?&]' + k + '=([^&]+)')); return m ? decodeURIComponent(m[1]) : null; }
+function abrirHistorico(id) { location.hash = 'maquina?id=' + id; }
 function ir(t) { if (location.hash !== '#' + t) location.hash = t; else render(); }
 
 function render() {
@@ -259,6 +262,7 @@ function render() {
   if (t === 'leituras') html = telaLeituras();
   else if (t === 'manutencao') html = telaManutencao();
   else if (t === 'maquinas') html = telaMaquinas();
+  else if (t === 'maquina') html = telaHistorico();
   else if (t === 'enviados') html = telaEnviados();
   else if (t.indexOf('escolher-') === 0) html = telaEscolherFazenda(t.slice(9));
   else html = admin() ? telaGean() : telaInicio();
@@ -286,7 +290,7 @@ function menu(t) {
   if (!admin()) abas.splice(3, 0, ['maquinas', 'Máquinas', ICON.trator]);
   var pend = S.fila.length;
   return '<nav class="menu"><div class="menu-in">' + abas.map(function (a) {
-    var on = t === a[0] || t === 'escolher-' + a[0];
+    var on = t === a[0] || t === 'escolher-' + a[0] || (t === 'maquina' && a[0] === 'maquinas');
     return '<button class="aba' + (on ? ' on' : '') + '" data-a="aba" data-t="' + a[0] + '">' + a[2] +
       (a[0] === 'enviados' && pend ? '<span class="badge">' + pend + '</span>' : '') + a[1] + '</button>';
   }).join('') + '</div></nav>';
@@ -300,7 +304,7 @@ function topoOnline() {
 
 function linhaAlerta(a, mostrarFaz) {
   var m = maquina(a.frota_id); if (!m) return '';
-  return '<button class="linha" data-a="man-maq" data-id="' + m.id + '">' +
+  return '<button class="linha" data-a="historico" data-id="' + m.id + '">' +
     '<span class="pilula p-' + esc(a.situacao) + '">' + esc(a.situacao) + '</span>' +
     '<span class="meio"><span class="t1">' + esc(m.patrimonio) + ' · ' + esc(nomeMaq(m)) + '</span>' +
     '<span class="t2">' + esc(a.servico) + (mostrarFaz ? ' · ' + esc(curtoFaz(a.fazenda_id)) : '') + '</span></span>' +
@@ -347,6 +351,7 @@ function telaGean() {
     '<main><div class="grade2">' +
     '<button class="atalho verde" data-a="nova-man">' + ICON.chave + 'Lançar manutenção</button>' +
     '<button class="atalho" data-a="aba" data-t="leituras">' + ICON.relogio + 'Lançar leituras</button></div>' +
+    '<button class="btn2" data-a="ver-maquinas">' + ICON.trator + 'Máquinas e histórico</button>' +
     '<section class="cartao pad"><h2 style="font-size:15px">Leituras desta semana</h2>' +
     (gerentes.length ? gerentes.map(function (g) {
       var p = progressoSemana(g.fazenda_id), ok = p.total && p.feitas >= p.total;
@@ -478,7 +483,7 @@ function telaManutencao() {
     avisoSemDados() +
     '<div class="campo"><span class="lbl">Máquina</span><button class="seletor' + (m ? '' : ' vazio-sel') + '" data-a="escolher-maq" ' + (corr ? 'disabled' : '') + '>' +
     '<span style="flex:1;display:flex;flex-direction:column;gap:2px">' + (m ? '<span style="font-size:16px;font-weight:700">' + esc(m.patrimonio) + ' · ' + esc(nomeMaq(m)) + '</span><span class="t2">Última leitura: ' + fmt(ult) + ' ' + un + (m.ultima_data ? ' (' + dataBR(m.ultima_data) + ')' : '') + '</span>' : '<span style="font-size:16px">Toque para escolher a máquina</span>') +
-    '</span>' + ICON.seta + '</button></div>' +
+    '</span>' + ICON.seta + '</button>' + (m ? '<button class="btn-mini" style="align-self:flex-start" data-a="historico" data-id="' + m.id + '">Ver histórico desta máquina</button>' : '') + '</div>' +
     '<div class="grade2"><div class="campo"><label class="lbl" for="man-data">Data</label><input class="inp" type="date" id="man-data" data-in="man" data-f="data" value="' + esc(F.data) + '" max="' + hojeISO() + '"></div>' +
     '<div class="campo"><label class="lbl" for="man-lei">' + (un === 'km' ? 'Hodômetro (km)' : 'Horímetro (h)') + '</label><input class="inp" id="man-lei" inputmode="decimal" data-in="man" data-f="leitura" value="' + esc(F.leitura) + '" placeholder="' + (ult != null ? fmt(ult) : '') + '"></div></div>' +
     '<div class="msg-ruim" id="man-lei-msg"></div>' +
@@ -518,14 +523,99 @@ function salvarManutencao() {
 
 /* ---------- máquinas ---------- */
 function telaMaquinas() {
-  var fid = S.perfil.fazenda_id, lista = maquinasDaFazenda(fid);
-  return barra('Máquinas', nomeFaz(fid)) + '<main>' + avisoSemDados() + '<section class="cartao">' + lista.map(function (m) {
-    var a = alertasDe(fid).filter(function (x) { return x.frota_id === m.id; })[0];
-    return '<button class="linha" data-a="maq-acoes" data-id="' + m.id + '"><span class="meio"><span class="t1">' + esc(m.patrimonio) + ' · ' + esc(nomeMaq(m)) + '</span>' +
-      '<span class="t2">Última: ' + fmt(ultimaConhecida(m)) + ' ' + m.unidade + (m.ultima_data ? ' (' + dataBR(m.ultima_data) + ')' : '') +
+  var fid = admin() ? S.fazSel : S.perfil.fazenda_id;
+  var lista = fid != null ? maquinasDaFazenda(fid) : D().maquinas.slice().sort(function (a, b) { return a.patrimonio.localeCompare(b.patrimonio, 'pt-BR', { numeric: true }); });
+  var b = (S.buscaMaq || '').toLowerCase();
+  if (b) lista = lista.filter(function (m) { return (m.patrimonio + ' ' + m.equipamento).toLowerCase().indexOf(b) >= 0; });
+  var chips = admin() ? '<div class="chips">' + [{ id: null, nome: 'Todas' }].concat(fazendasDoApp().map(function (z) { return { id: z.id, nome: curtoFaz(z.id) }; })).map(function (z) {
+    return '<button class="chip' + (S.fazSel === z.id ? ' on' : '') + '" data-a="faz" data-id="' + (z.id == null ? '' : z.id) + '">' + esc(z.nome) + '</button>';
+  }).join('') + '</div>' : '';
+  return barra('Máquinas', fid != null ? nomeFaz(fid) : 'todas as fazendas') + '<main>' + avisoSemDados() + chips +
+    '<input class="inp" data-in="busca-maq" placeholder="Procurar (ex.: TR-12, Hilux)" value="' + esc(S.buscaMaq || '') + '">' +
+    '<p class="peq" style="margin:0">Toque na máquina para ver o histórico.</p>' +
+    '<section class="cartao">' + (lista.length ? lista.map(function (m) {
+    var a = alertasDe(null).filter(function (x) { return x.frota_id === m.id; })[0];
+    return '<button class="linha" data-a="historico" data-id="' + m.id + '"><span class="meio"><span class="t1">' + esc(m.patrimonio) + ' · ' + esc(nomeMaq(m)) + '</span>' +
+      '<span class="t2">' + (fid == null ? esc(curtoFaz(m.fazenda_atual_id) || 'sem fazenda') + ' · ' : '') + 'Última: ' + fmt(ultimaConhecida(m)) + ' ' + m.unidade + (m.ultima_data ? ' (' + dataBR(m.ultima_data) + ')' : '') +
       (m.proxima_manutencao != null ? ' · próxima: ' + fmt(m.proxima_manutencao) : '') + '</span></span>' +
       (a ? '<span class="pilula p-' + esc(a.situacao) + '">' + esc(a.situacao) + '</span>' : '') + ICON.seta + '</button>';
-  }).join('') + '</section></main>';
+  }).join('') : '<div class="vazio">Nenhuma máquina encontrada.</div>') + '</section></main>';
+}
+
+/* ---------- histórico da máquina ---------- */
+var HIST = {};   // frota_id -> {linhas, em, carregando, erro}
+function carregarHistorico(id, forcar) {
+  var h = HIST[id] || (HIST[id] = { linhas: ler('hist_' + id), em: null });
+  if (h.carregando || (!forcar && h.em && Date.now() - h.em < 60000)) return;
+  h.carregando = true; h.erro = null;
+  api('GET', '/rest/v1/historico?select=*&frota_id=eq.' + id + '&order=data.desc,id.desc&limit=400')
+    .then(function (r) { h.linhas = r; h.em = Date.now(); grava('hist_' + id, r); })
+    .catch(function (e) { h.erro = e.semInternet ? 'Sem internet: mostrando o que ficou guardado no celular.' : e.message; })
+    .then(function () { h.carregando = false; if (tela() === 'maquina' && Number(paramHash('id')) === id) render(); });
+}
+function semOrigem(obs) {
+  // tira o "Lançado pelo celular por X — " do começo e devolve quem lançou
+  var m = /^Lançado pelo celular por ([^—]+?)(?: — |$)/.exec(obs || '');
+  return m ? { quem: m[1].trim(), resto: (obs || '').slice(m[0].length).trim() } : { quem: null, resto: (obs || '').trim() };
+}
+function telaHistorico() {
+  var id = Number(paramHash('id')), m = maquina(id);
+  if (!m) return barra('Máquina', '') + '<main><div class="vazio">Máquina não encontrada.</div></main>';
+  var h = HIST[id] || {}; if (!h.em && !h.carregando) { carregarHistorico(id); h = HIST[id]; }
+  var filtro = S.filtroHist || 'tudo';
+  // o que o celular mandou e o escritório ainda não puxou
+  var pend = lancsVivos().filter(function (l) { return l.frota_id === id && (l.status === 'pendente' || l.status === 'fila'); }).map(function (l) {
+    return { id: 'p' + l.id, tipo: l.tipo, data: l.data, leitura: l.leitura, unidade: l.unidade, proxima_manutencao: l.proxima_manutencao,
+      servicos: l.servicos || [], insumos: l.insumos || [], observacao: l.observacao, pendente: true, quem: l.criado_por_nome, correcao: !!l.corrige_id };
+  });
+  var todas = pend.concat(h.linhas || []).sort(function (a, b) { return a.data < b.data ? 1 : (a.data > b.data ? -1 : (a.tipo === 'manutencao' ? -1 : 1)); });
+  // diferença para a leitura anterior (mesma unidade)
+  for (var i = 0; i < todas.length; i++) {
+    var x = todas[i]; if (x.leitura == null) continue;
+    for (var j = i + 1; j < todas.length; j++) { var y = todas[j]; if (y.leitura != null && y.unidade === x.unidade) { x.dif = Number(x.leitura) - Number(y.leitura); break; } }
+  }
+  var manuts = todas.filter(function (x) { return x.tipo === 'manutencao'; });
+  var lista = todas.filter(function (x) { return filtro === 'tudo' || x.tipo === filtro; });
+  var mostrar = S.histMais ? lista.length : 40;
+  var ult = ultimaConhecida(m), al = alertasDe(null).filter(function (a) { return a.frota_id === id; });
+  var falta = m.proxima_manutencao != null && ult != null ? Number(m.proxima_manutencao) - ult : null;
+  var resumo = '<section class="cartao pad">' +
+    '<div class="grade2"><div><span class="peq">Última leitura</span><div class="t1">' + fmt(ult) + ' ' + m.unidade + '</div><span class="peq">' + (m.ultima_data ? dataBR(m.ultima_data) + '/' + m.ultima_data.slice(0, 4) : '') + '</span></div>' +
+    '<div><span class="peq">Próxima manutenção</span><div class="t1">' + (m.proxima_manutencao != null ? fmt(m.proxima_manutencao) + ' ' + m.unidade : '—') + '</div>' +
+    (falta != null ? '<span class="' + (falta < 0 ? 'msg-ruim' : 'peq') + '">' + (falta < 0 ? 'passou ' + fmt(-falta) : 'faltam ' + fmt(falta)) + ' ' + m.unidade + '</span>' : '') + '</div></div>' +
+    (al.length ? '<div style="display:flex;flex-direction:column;gap:6px">' + al.map(function (a) {
+      return '<div style="display:flex;align-items:center;gap:8px"><span class="pilula p-' + esc(a.situacao) + '">' + esc(a.situacao) + '</span><span class="t2" style="flex:1">' + esc(a.servico) + '</span><span class="prazo' + (a.situacao === 'Vencida' ? ' vencida' : '') + '">' + esc(a.prazo_texto || '') + '</span></div>';
+    }).join('') + '</div>' : '') +
+    '<span class="peq">' + manuts.length + (manuts.length === 1 ? ' manutenção registrada' : ' manutenções registradas') + (manuts[0] ? ' · última em ' + dataBR(manuts[0].data) + '/' + manuts[0].data.slice(0, 4) : '') + '</span></section>';
+  var chips = '<div class="chips">' + [['tudo', 'Tudo'], ['manutencao', 'Manutenções'], ['leitura', 'Leituras']].map(function (c) {
+    return '<button class="chip' + (filtro === c[0] ? ' on' : '') + '" data-a="filtro-hist" data-f="' + c[0] + '">' + c[1] + '</button>';
+  }).join('') + '</div>';
+  var itens = lista.slice(0, mostrar).map(itemHistorico).join('');
+  var vazio = h.carregando && !h.linhas ? 'Carregando o histórico…' : (h.linhas || pend.length ? 'Nada aqui.' : 'Ainda sem histórico no celular. Peça ao Gean para sincronizar o computador.');
+  return barra(m.patrimonio + ' · ' + nomeMaq(m), nomeFaz(m.fazenda_atual_id) || 'sem fazenda') + '<main>' + resumo +
+    '<button class="btn" data-a="man-maq" data-id="' + id + '">Lançar manutenção desta máquina</button>' +
+    (h.erro ? '<div class="alerta-box">' + esc(h.erro) + '</div>' : '') + chips +
+    '<section class="cartao">' + (itens || '<div class="vazio">' + vazio + '</div>') + '</section>' +
+    (lista.length > mostrar ? '<button class="btn2" data-a="hist-mais">Mostrar mais ' + (lista.length - mostrar) + '</button>' : '') + '</main>';
+}
+function itemHistorico(x) {
+  var o = semOrigem(x.observacao), quem = x.quem || o.quem;
+  var cab = '<span class="t2"><b style="color:#1F2933">' + dataBR(x.data) + '/' + String(x.data).slice(0, 4) + '</b>' +
+    (x.leitura != null ? ' · ' + fmt(x.leitura) + ' ' + esc(x.unidade || '') : '') +
+    (x.dif != null && x.dif > 0 && x.tipo === 'leitura' ? ' <span style="color:#1E6B3A">(+' + fmt(x.dif) + ')</span>' : '') + '</span>';
+  var tags = (x.pendente ? '<span class="st st-' + (x.id.indexOf('p') === 0 && x.correcao ? 'pendente' : 'pendente') + '">' + (x.correcao ? 'Correção · ' : '') + 'aguardando escritório</span>' : '') +
+    (quem ? '<span class="st" style="background:#EAF0FB;color:#1F3A73">celular · ' + esc(quem) + '</span>' : '');
+  if (x.tipo === 'manutencao') {
+    return '<div class="linha" style="align-items:flex-start"><span class="ini" style="background:#E8F3EC;color:#1E6B3A">' + ICON.chave.replace(/width="26" height="26"/, 'width="18" height="18"') + '</span><span class="meio">' + cab +
+      '<span style="font-size:15px;font-weight:700">' + (x.servicos && x.servicos.length ? esc(x.servicos.join(', ')) : 'Manutenção') + '</span>' +
+      (x.insumos && x.insumos.length ? '<span class="t2">Peças: ' + x.insumos.map(function (i) { return esc(i.descricao) + ' ' + fmt(i.quantidade) + ' ' + esc(i.unidade || ''); }).join('; ') + '</span>' : '') +
+      (x.proxima_manutencao != null ? '<span class="t2">Próxima: ' + fmt(x.proxima_manutencao) + ' ' + esc(x.unidade || '') + '</span>' : '') +
+      (o.resto ? '<span class="t2">“' + esc(o.resto) + '”</span>' : '') +
+      (tags ? '<span style="display:flex;gap:6px;flex-wrap:wrap;margin-top:2px">' + tags + '</span>' : '') + '</span></div>';
+  }
+  return '<div class="linha" style="align-items:flex-start;padding-top:9px;padding-bottom:9px"><span class="ini" style="background:#F3F5F7;color:#5B6675">' + ICON.relogio.replace(/width="26" height="26"/, 'width="16" height="16"') + '</span><span class="meio">' + cab +
+    (o.resto ? '<span class="t2">' + esc(o.resto) + '</span>' : '') +
+    (tags ? '<span style="display:flex;gap:6px;flex-wrap:wrap;margin-top:2px">' + tags + '</span>' : '') + '</span></div>';
 }
 
 /* ---------- enviados (histórico + correções) ---------- */
@@ -620,10 +710,6 @@ function folha() {
       '<div class="campo"><label class="lbl" for="corr-data">Data</label><input class="inp" type="date" id="corr-data" value="' + esc(l.data) + '" max="' + hojeISO() + '"></div>' +
       '<div class="campo"><label class="lbl" for="corr-obs">Por que corrigiu? (opcional)</label><input class="inp" id="corr-obs" placeholder="ex.: digitei errado"></div>' +
       '<div id="corr-erro"></div><button class="btn" data-a="corr-leit-ok">Enviar correção</button>';
-  } else if (f.tipo === 'maq-acoes') {
-    var m3 = maquina(f.id); titulo = m3.patrimonio + ' · ' + nomeMaq(m3);
-    corpo = '<button class="btn" data-a="man-maq" data-id="' + m3.id + '">Lançar manutenção desta máquina</button>' +
-      '<button class="btn2" data-a="ver-maq" data-id="' + m3.id + '">Ver lançamentos desta máquina</button>';
   }
   return '<div class="fundo-folha" data-a="fecha-fundo"><div class="folha" role="dialog" aria-label="' + esc(titulo) + '"><div class="folha-cab"><h3>' + esc(titulo) + '</h3><button class="fechar" data-a="fecha">Fechar</button></div><div class="folha-corpo">' + corpo + '</div></div></div>';
 }
@@ -640,7 +726,7 @@ var A = {
     ir(t);
   },
   voltar: function () { if (history.length > 1) history.back(); else ir('inicio'); },
-  atualizar: function () { aviso('Atualizando…', 1500); sincronizarTudo(true); },
+  atualizar: function () { aviso('Atualizando…', 1500); if (tela() === 'maquina') carregarHistorico(Number(paramHash('id')), true); sincronizarTudo(true); },
   sair: function () { if (confirm('Sair do app neste celular?')) { sair(); } },
   faz: function (el) { S.fazSel = el.dataset.id ? Number(el.dataset.id) : null; S.leit.fazenda_id = null; S.leit.valores = {}; S.leit.extras = []; render(); },
   'escolhe-faz': function (el) {
@@ -651,7 +737,10 @@ var A = {
   },
   'nova-man': function () { novaManutencao(); ir('manutencao'); },
   'man-maq': function (el) { var m = maquina(Number(el.dataset.id)); S.folha = null; novaManutencao(m.id, admin() ? m.fazenda_atual_id : null); ir('manutencao'); },
-  'maq-acoes': function (el) { S.folha = { tipo: 'maq-acoes', id: Number(el.dataset.id) }; render(); },
+  historico: function (el) { S.folha = null; S.filtroHist = 'tudo'; S.histMais = false; abrirHistorico(Number(el.dataset.id)); },
+  'filtro-hist': function (el) { S.filtroHist = el.dataset.f; S.histMais = false; render(); },
+  'hist-mais': function () { S.histMais = true; render(); },
+  'ver-maquinas': function () { S.buscaMaq = ''; ir('maquinas'); },
   'ver-maq': function (el) { S.folha = null; S.filtroMaq = Number(el.dataset.id); ir('enviados'); },
   'limpa-filtro': function () { S.filtroMaq = null; render(); },
   'escolher-maq': function () { S.folha = { tipo: 'maq' }; render(); },
@@ -711,6 +800,7 @@ document.addEventListener('input', function (ev) {
   else if (t === 'man') { S.man[el.dataset.f] = el.value; if (el.dataset.f === 'leitura') checarLeituraMan(); }
   else if (t === 'qtd') { var q = numero(el.value); if (q != null && !isNaN(q)) S.man.insumos[Number(el.dataset.k)].qtd = q; }
   else if (t === 'busca') { S.folha.busca = el.value; render(); reabrirBusca(); }
+  else if (t === 'busca-maq') { S.buscaMaq = el.value; render(); var bm = document.querySelector('[data-in="busca-maq"]'); if (bm) { bm.focus(); bm.setSelectionRange(bm.value.length, bm.value.length); } }
 });
 function checarLeituraMan() {
   var m = S.man.frota_id ? maquina(S.man.frota_id) : null, el = document.getElementById('man-lei-msg'); if (!el || !m || S.man.corrige_id) return;

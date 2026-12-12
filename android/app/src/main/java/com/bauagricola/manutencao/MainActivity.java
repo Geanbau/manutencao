@@ -29,7 +29,9 @@ public class MainActivity extends Activity {
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
-        s.setUserAgentString(s.getUserAgentString() + " BauAgricolaApp/1");
+        int versaoInstalada = 1;
+        try { versaoInstalada = getPackageManager().getPackageInfo(getPackageName(), 0).versionCode; } catch (Exception e) { /* fica 1 */ }
+        s.setUserAgentString(s.getUserAgentString() + " BauAgricolaApp/" + versaoInstalada);   // o site usa para avisar quando tem APK novo
 
         web.setWebChromeClient(new WebChromeClient());   // mostra as perguntas do tipo "Sair do app?"
         web.setWebViewClient(new WebViewClient() {

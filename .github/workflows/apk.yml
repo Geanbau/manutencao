@@ -42,7 +42,9 @@ jobs:
         run: gradle -p android assembleRelease --no-daemon
 
       - name: Dar nome ao arquivo
-        run: cp android/app/build/outputs/apk/release/app-release.apk BauAgricola-Manutencao.apk
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk BauAgricola-Manutencao.apk
+          echo "VERSAO_APK=$(grep -E '^def versao = ' android/app/build.gradle | grep -oE '[0-9]+')" >> "$GITHUB_ENV"
 
       - name: Publicar para download
         uses: softprops/action-gh-release@v2
@@ -53,5 +55,6 @@ jobs:
             Aplicativo de manutenção do Baú Agrícola para Android.
             Baixe o arquivo **BauAgricola-Manutencao.apk** abaixo e instale no celular.
             As telas se atualizam sozinhas pelo site; só é preciso baixar de novo quando sair uma versão nova do APK.
+            (código da versão: ${{ env.VERSAO_APK }})
           files: BauAgricola-Manutencao.apk
           make_latest: true

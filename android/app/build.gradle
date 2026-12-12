@@ -2,8 +2,9 @@ plugins { id 'com.android.application' }
 
 // Versão do APK. Só precisa mudar quando mudar algo do APK em si (ícone, nome...).
 // As telas do app vêm do site e se atualizam sozinhas.
-def versao = 2
-def versaoNome = "1.1"
+// Quando o GitHub publica um APK com número maior, os celulares com APK antigo mostram o aviso "Tem versão nova".
+def versao = 3
+def versaoNome = "1.2"
 
 android {
     namespace 'com.bauagricola.manutencao'

@@ -841,6 +841,31 @@ window.addEventListener('offline', function () { S.online = false; atualizarTopo
 document.addEventListener('visibilitychange', function () { if (!document.hidden) sincronizarTudo(); });
 setInterval(function () { if (!document.hidden) sincronizarTudo(); }, 120000);
 
+/* ---------------- aviso de APK novo ----------------
+   Só aparece dentro do app Android. Compara a versão instalada (que o APK conta para o site)
+   com a do último APK publicado no GitHub (linha "código da versão" na página de download). */
+function verificarApkNovo() {
+  if (!DENTRO_DO_APK || document.getElementById('apk-novo')) return;
+  var m = navigator.userAgent.match(/BauAgricolaApp\/(\d+)/);
+  var instalada = m ? Number(m[1]) : 1;
+  fetch('https://api.github.com/repos/Geanbau/manutencao/releases/latest', { cache: 'no-store' })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (rel) {
+      var v = rel && String(rel.body || '').match(/código da versão: (\d+)/);
+      var j = { versao: v ? Number(v[1]) : 0 };
+      if (!(j.versao > instalada) || document.getElementById('apk-novo')) return;
+      if (ler('apk_depois') === j.versao + '|' + hojeISO()) return; // tocou "Depois" hoje
+      var el = document.createElement('div');
+      el.id = 'apk-novo'; el.className = 'apk-novo';
+      el.innerHTML = '<span>Tem versão nova do app.</span><a href="' + LINK_APK + '">Baixar</a><button type="button">Depois</button>';
+      el.querySelector('button').onclick = function () { grava('apk_depois', j.versao + '|' + hojeISO()); el.remove(); };
+      document.body.appendChild(el);
+    })
+    .catch(function () {}); // sem internet: tenta de novo na próxima vez
+}
+document.addEventListener('visibilitychange', function () { if (!document.hidden) verificarApkNovo(); });
+
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
 render();
 sincronizarTudo(true);
+verificarApkNovo();

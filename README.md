@@ -11,4 +11,8 @@ App de celular para os gerentes lançarem **manutenções** e **leituras semanai
   pelo login de cada um e pelas regras do banco (cada gerente só vê e lança na sua fazenda).
 
 Arquivos: `index.html`, `app.js`, `style.css`, `sw.js` (funciona sem internet), `manifest.json`, ícones.
+APK Android: ao mudar algo do APK em si (ícone, nome), aumente `versao` em `android/app/build.gradle`.
+Quando o GitHub publica o APK novo, os celulares com APK antigo mostram o aviso
+"Tem versão nova do app" com o botão Baixar.
+
 Ao mudar `app.js` ou `style.css`, aumente o `?v=` no `index.html` e no `sw.js` e o nome do `CACHE` no `sw.js`.

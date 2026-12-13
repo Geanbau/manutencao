@@ -12,7 +12,8 @@ var DENTRO_DO_APK = /BauAgricolaApp/.test(navigator.userAgent);
 function linkApk(escuro) { return DENTRO_DO_APK ? '' : '<a href="' + LINK_APK + '" style="font-size:13px;font-weight:600;' + (escuro ? 'color:#9FE0B4' : 'color:#1E6B3A') + '">⬇ Baixar app para Android (APK)</a>'; } // acima disso numa leitura, pede para conferir
 
 var S = {
-  sessao: ler('sessao'), perfil: ler('perfil'), dados: ler('dados') || null,
+  sessao: ler('sessao'), perfil: ler('perfil'), dados: ler('dados') || null, estdef: ler('estdef') || null,
+  est: { loc: -1, busca: '', mudou: false },
   fila: ler('fila') || [], online: navigator.onLine,
   fazSel: null, folha: null, filtroMaq: null,
   leit: { data: hojeISO(), valores: {}, extras: [] },
@@ -63,6 +64,7 @@ var ICON = {
   voltar: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
   seta: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5B6675" stroke-width="2.2" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>',
   chegou: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h12"/><path d="M12 6l6 6-6 6"/></svg>',
+  caixa: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg>',
   check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2E8B4E" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>'
 };
 
@@ -111,19 +113,26 @@ function entrar(usuario, senha) {
       return req('GET', '/rest/v1/perfis?select=nome,papel,fazenda_id,ativo&user_id=eq.' + S.sessao.uid);
     })
     .then(function (p) {
-      if (!p || !p.length || p[0].ativo === false) { sair(true); throw new ErroServidor(403, 'Este usuário não está liberado no app.'); }
+      if (!p || !p.length || p[0].ativo === false || ['admin', 'gerente', 'estoque'].indexOf(p[0].papel) < 0) { sair(true); throw new ErroServidor(403, 'Este usuário não está liberado no app.'); }
       S.perfil = p[0]; grava('perfil', S.perfil);
     });
 }
 function sair(silencioso) {
   S.sessao = null; S.perfil = null; S.dados = null;
   Object.keys(localStorage).forEach(function (k) { if (k.indexOf('bau_hist_') === 0) localStorage.removeItem(k); }); HIST = {};
-  ['sessao', 'perfil', 'dados'].forEach(function (k) { localStorage.removeItem('bau_' + k); });
+  S.estdef = null; ['sessao', 'perfil', 'dados', 'estdef'].forEach(function (k) { localStorage.removeItem('bau_' + k); });
   if (!silencioso) render();
 }
 
+function carregarEstoque() {
+  return api('POST', '/rest/v1/rpc/estoque_defensivos_atual', {}).then(function (j) { S.estdef = j; S.estdefErro = null; grava('estdef', j); })
+    .catch(function (e) { if (e.semInternet) throw e; S.estdefErro = e.message; });
+}
 function carregar() {
   if (!S.sessao) return Promise.resolve();
+  if (soEstoque()) {
+    return carregarEstoque().then(function () { S.online = true; }).catch(function (e) { if (e.semInternet) S.online = false; else throw e; });
+  }
   var q = [
     'fazendas?select=id,nome,usa_app&order=id',
     'maquinas?select=*&ativo=eq.true&order=patrimonio',
@@ -137,6 +146,7 @@ function carregar() {
   return Promise.all(q.map(function (c) { return api('GET', '/rest/v1/' + c); })).then(function (r) {
     S.dados = { fazendas: r[0], maquinas: r[1], servicos: r[2], estoque: r[3], alertas: r[4], sinc: r[5][0] || null, lancs: r[6], perfis: r[7], em: Date.now() };
     grava('dados', S.dados); S.online = true;
+    return carregarEstoque();
   }).catch(function (e) { if (e.semInternet) S.online = false; else throw e; });
 }
 
@@ -197,6 +207,7 @@ function lancar(linhas) {
 /* ---------------- dados de apoio ---------------- */
 function D() { return S.dados || { fazendas: [], maquinas: [], servicos: [], estoque: [], alertas: [], lancs: [], perfis: [] }; }
 function admin() { return S.perfil && S.perfil.papel === 'admin'; }
+function soEstoque() { return S.perfil && S.perfil.papel === 'estoque'; }
 function minhaFazenda() { return admin() ? S.fazSel : S.perfil.fazenda_id; }
 function fazenda(id) { return D().fazendas.filter(function (f) { return f.id === id; })[0]; }
 function nomeFaz(id) { var f = fazenda(id); return f ? f.nome : ''; }
@@ -260,6 +271,8 @@ function render() {
   var app = document.getElementById('app');
   if (!S.sessao || !S.perfil) { app.innerHTML = telaLogin(); return; }
   var t = tela(), html;
+  if (soEstoque()) t = 'estoque';
+  if (t === 'estoque') { app.innerHTML = telaEstoque() + menu(t); return; }
   if (t === 'manutencao' && !S.man) novaManutencao();
   if (admin() && (t === 'leituras' || t === 'manutencao') && !formFazenda(t)) t = 'escolher-' + t;
   if (t === 'leituras') html = telaLeituras();
@@ -291,6 +304,8 @@ function telaLogin() {
 function menu(t) {
   var abas = [['inicio', 'Início', ICON.casa], ['leituras', 'Leituras', ICON.relogio], ['manutencao', 'Manutenção', ICON.chave], ['enviados', 'Enviados', ICON.lista]];
   if (!admin()) abas.splice(3, 0, ['maquinas', 'Máquinas', ICON.trator]);
+  abas.push(['estoque', 'Estoque', ICON.caixa]);
+  if (soEstoque()) return '';
   var pend = S.fila.length;
   return '<nav class="menu"><div class="menu-in">' + abas.map(function (a) {
     var on = t === a[0] || t === 'escolher-' + a[0] || (t === 'maquina' && a[0] === 'maquinas');
@@ -525,6 +540,75 @@ function salvarManutencao() {
 }
 
 /* ---------- máquinas ---------- */
+/* ---------- estoque de defensivos (relatório do Gerente Rural) ---------- */
+var CATS_EST = ['HERBICIDAS', 'INSETICIDAS', 'FUNGICIDAS', 'ADJUVANTES / NUTRIENTES'];
+function soma(a) { return a.reduce(function (x, y) { return x + Number(y || 0); }, 0); }
+function r3(n) { return Math.round(n * 1000) / 1000; }
+function itensEstoque() {
+  var E = S.estdef; if (!E || !E.items) return [];
+  var ant = E.itens_anteriores, temAnt = !!ant, mapa = {};
+  (ant || []).forEach(function (x) { mapa[x.n] = x; });
+  var lista = E.items.map(function (x) {
+    var a = mapa[x.n]; if (a) a.visto = true;
+    var pq = a ? a.q : null;
+    return { n: x.n, p: x.p, c: x.c, q: x.q.map(Number), pq: pq ? pq.map(Number) : null, novo: temAnt && !a };
+  });
+  (ant || []).forEach(function (a) { if (!a.visto) lista.push({ n: a.n, p: a.p, c: a.c, q: a.q.map(function () { return 0; }), pq: a.q.map(Number), acabou: true }); });
+  lista.forEach(function (x) {
+    x.d = x.q.map(function (v, i) { return x.pq ? r3(v - x.pq[i]) : (x.novo ? v : 0); });
+    x.mudou = temAnt && (x.novo || x.acabou || x.d.some(function (v) { return v; }));
+  });
+  return lista;
+}
+function difEst(d) {
+  if (!d) return '';
+  return '<span class="est-dif ' + (d > 0 ? 'mais' : 'menos') + '">' + (d > 0 ? '+' : '−') + fmt(Math.abs(d)) + '</span>';
+}
+function telaEstoque() {
+  var E = S.estdef, locais = (E && E.locais) || [], L = locais.length > 1 ? S.est.loc : 0;
+  if (L >= locais.length) L = S.est.loc = -1;
+  var temAnt = !!(E && E.itens_anteriores);
+  var todos = itensEstoque(), b = (S.est.busca || '').toLowerCase();
+  var lista = todos.filter(function (x) {
+    var tem = L >= 0 ? (x.q[L] || x.d[L]) : (soma(x.q) || x.mudou);
+    if (!tem) return false;
+    if (S.est.mudou && !(L >= 0 ? x.d[L] : x.mudou)) return false;
+    return !b || (x.n + ' ' + (x.p || '')).toLowerCase().indexOf(b) >= 0;
+  });
+  var chips = locais.length > 1 ? '<div class="chips-faz" role="tablist">' + [{ i: -1, nome: 'Todos' }].concat(locais.map(function (l, i) { return { i: i, nome: l }; })).map(function (z) {
+    return '<button class="chip-faz' + (L === z.i ? ' on' : '') + '" data-a="est-loc" data-i="' + z.i + '">' + esc(z.nome) + '</button>';
+  }).join('') + '</div>' : '';
+  var cab = '<header class="topo"><div class="topo-linha"><span class="marca">' + ICON.folha + 'Baú Agrícola</span>' + topoOnline() + '</div>' +
+    '<div><div class="ola">' + (soEstoque() ? saudacao() + ', ' + esc(S.perfil.nome) : 'Estoque de defensivos') + '</div><div class="sub">' +
+    (E && E.data ? 'Relatório do Gerente Rural de ' + esc(E.data) : 'Ainda não chegou nenhum relatório') +
+    (locais.length === 1 ? ' · ' + esc(locais[0]) : '') + '</div></div>' + chips + '</header>';
+  var corpo;
+  if (!E) corpo = '<div class="cartao pad"><span class="peq">' + (S.estdefErro ? 'Não deu para abrir o estoque: ' + esc(S.estdefErro) : 'Carregando o estoque… Se demorar, toque em "Online" lá em cima.') + '</span></div>';
+  else if (!locais.length) corpo = '<div class="cartao pad"><span class="peq">O estoque da sua fazenda ainda não aparece aqui. Fale com o Gean.</span></div>';
+  else {
+    corpo = '<input class="inp" data-in="busca-est" placeholder="Procurar produto ou princípio ativo" value="' + esc(S.est.busca || '') + '">' +
+      (temAnt ? '<button class="chip' + (S.est.mudou ? ' on' : '') + '" style="align-self:flex-start" data-a="est-mudou">' + (S.est.mudou ? '✓ ' : '') + 'Só o que mudou desde ' + esc(E.anterior) + '</button>' : '') +
+      CATS_EST.map(function (c) {
+        var its = lista.filter(function (x) { return x.c === c; });
+        if (!its.length) return '';
+        return '<section class="cartao"><div class="cab"><h2 style="font-size:15px">' + esc(c.charAt(0) + c.slice(1).toLowerCase()) + '</h2><span class="peq">' + its.length + (its.length === 1 ? ' produto' : ' produtos') + '</span></div>' +
+          its.map(function (x) {
+            var tot = L >= 0 ? x.q[L] : soma(x.q), dt = L >= 0 ? x.d[L] : r3(soma(x.d));
+            var etiqueta = x.acabou ? '<span class="est-tag acabou">acabou</span>' : (x.novo ? '<span class="est-tag novo">novo</span>' : '');
+            var locs = (L < 0 && locais.length > 1) ? '<div class="est-locs">' + locais.map(function (l, i) {
+              return '<span class="' + (x.q[i] ? '' : 'zero') + '"><b>' + esc(l) + '</b>' + (x.q[i] ? fmt(x.q[i]) : '–') + difEst(x.d[i]) + '</span>';
+            }).join('') + '</div>' : '';
+            return '<div class="est-item"><div class="est-lin"><span class="meio"><span class="t1">' + esc(x.n) + ' ' + etiqueta + '</span><span class="t2">' + esc(x.p || '') + '</span></span>' +
+              '<span class="est-tot">' + fmt(tot) + difEst(dt) + '</span></div>' + locs + '</div>';
+          }).join('') + '</section>';
+      }).join('') +
+      (lista.length ? '' : '<div class="cartao pad"><span class="peq">Nenhum produto encontrado.</span></div>') +
+      (E.recebido_em ? '<p class="peq" style="margin:0">Atualizado no app ' + esc(quando(E.recebido_em).toLowerCase()) + '. As quantidades vêm do Gerente Rural.</p>' : '');
+  }
+  var rod = soEstoque() ? '<div class="rodape-info" style="justify-content:space-between"><button class="btn-mini" style="background:none;color:#5B6675" data-a="sair">Sair do app</button>' + linkApk() + '</div>' : '';
+  return cab + '<main>' + corpo + rod + '</main>';
+}
+
 function telaMaquinas() {
   var fid = admin() ? S.fazSel : S.perfil.fazenda_id;
   var lista = fid != null ? maquinasDaFazenda(fid) : D().maquinas.slice().sort(function (a, b) { return a.patrimonio.localeCompare(b.patrimonio, 'pt-BR', { numeric: true }); });
@@ -786,6 +870,8 @@ var A = {
       .then(function (r) { S.folha = null; aviso(r.enviado ? 'Correção enviada ✓' : 'Sem internet: guardado no celular.'); render(); })
       .catch(function (e) { el.disabled = false; el.textContent = 'Enviar correção'; box.innerHTML = '<div class="erro-box">' + esc(e.message) + '</div>'; });
   },
+  'est-loc': function (el) { S.est.loc = Number(el.dataset.i); render(); },
+  'est-mudou': function () { S.est.mudou = !S.est.mudou; render(); },
   fecha: function () { S.folha = null; render(); },
   'fecha-fundo': function (el, ev) { if (ev.target === el) { S.folha = null; render(); } }
 };
@@ -803,6 +889,7 @@ document.addEventListener('input', function (ev) {
   else if (t === 'man') { S.man[el.dataset.f] = el.value; if (el.dataset.f === 'leitura') checarLeituraMan(); }
   else if (t === 'qtd') { var q = numero(el.value); if (q != null && !isNaN(q)) S.man.insumos[Number(el.dataset.k)].qtd = q; }
   else if (t === 'busca') { S.folha.busca = el.value; render(); reabrirBusca(); }
+  else if (t === 'busca-est') { S.est.busca = el.value; render(); var be = document.querySelector('[data-in="busca-est"]'); if (be) { be.focus(); be.setSelectionRange(be.value.length, be.value.length); } }
   else if (t === 'busca-maq') { S.buscaMaq = el.value; render(); var bm = document.querySelector('[data-in="busca-maq"]'); if (bm) { bm.focus(); bm.setSelectionRange(bm.value.length, bm.value.length); } }
 });
 function checarLeituraMan() {
@@ -833,7 +920,7 @@ function sincronizarTudo(forcar) {
   return enviarFila()
     .then(function (n) { if (n) aviso(n + ' lançamento(s) guardado(s) foram enviados ✓'); return carregar(); })
     .catch(function (e) { if (!e.semInternet && e.status !== 401) aviso('Erro: ' + e.message, 5000); })
-    .then(function () { if (!document.querySelector('.folha') && tela() !== 'leituras' && tela() !== 'manutencao') render(); else atualizarTopo(); });
+    .then(function () { var foco = document.activeElement; if (!document.querySelector('.folha') && tela() !== 'leituras' && tela() !== 'manutencao' && !(foco && foco.dataset && foco.dataset.in === 'busca-est')) render(); else atualizarTopo(); });
 }
 function atualizarTopo() { document.querySelectorAll('.online').forEach(function (el) { var d = document.createElement('div'); d.innerHTML = topoOnline(); el.replaceWith(d.firstChild); }); }
 window.addEventListener('online', function () { S.online = true; sincronizarTudo(true); });

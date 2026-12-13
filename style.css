@@ -52,7 +52,7 @@ main{flex:1;padding:16px;display:flex;flex-direction:column;gap:14px;padding-bot
 /* menu de baixo */
 .menu{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #E3E7EC;display:flex;justify-content:space-around;padding:6px 0 calc(8px + env(safe-area-inset-bottom));z-index:10}
 .menu-in{max-width:560px;width:100%;margin:0 auto;display:flex;justify-content:space-around}
-.aba{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;font-weight:600;color:#5B6675;min-width:64px;min-height:44px;justify-content:center;background:none;border:none}
+.aba{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;font-weight:600;color:#5B6675;min-width:52px;min-height:44px;justify-content:center;background:none;border:none}
 .aba.on{color:#16234A}
 .aba .badge{position:absolute;margin-left:22px;margin-top:-26px;background:#A61B1B;color:#fff;border-radius:99px;font-size:10px;padding:1px 5px}
 
@@ -126,3 +126,19 @@ textarea.inp{resize:none}
 .apk-novo span{flex:1}
 .apk-novo a{background:#fff;color:#1E6B3A;font-weight:700;text-decoration:none;padding:8px 14px;border-radius:10px}
 .apk-novo button{background:none;border:0;color:#D8F0E0;font-size:14px;padding:8px 4px}
+
+/* estoque de defensivos */
+.est-item{padding:10px 14px;border-top:1px solid #EEF1F4;display:flex;flex-direction:column;gap:6px}
+.est-lin{display:flex;align-items:flex-start;gap:10px}
+.est-lin .meio{flex:1;display:flex;flex-direction:column;gap:2px;min-width:0}
+.est-tot{font-weight:700;font-size:15px;color:#16234A;text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:2px;white-space:nowrap}
+.est-locs{display:flex;flex-wrap:wrap;gap:6px}
+.est-locs span{font-size:12px;background:#F3F5F8;border-radius:8px;padding:4px 8px;color:#16234A;display:flex;gap:5px;align-items:baseline}
+.est-locs span b{font-weight:600;color:#5B6675}
+.est-locs span.zero{opacity:.55}
+.est-dif{font-size:11px;font-weight:700}
+.est-dif.mais{color:#1E6B3A}
+.est-dif.menos{color:#B4232A}
+.est-tag{font-size:10px;font-weight:700;text-transform:uppercase;border-radius:6px;padding:1px 6px;margin-left:4px;vertical-align:middle}
+.est-tag.novo{background:#EEF4F0;color:#1E6B3A}
+.est-tag.acabou{background:#FBECEC;color:#B4232A}

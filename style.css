@@ -153,3 +153,14 @@ textarea.inp{resize:none}
 /* tela "Mais" */
 a.linha{color:#1F2933;text-decoration:none}
 .btn2 svg{flex:none}
+
+/* Gean: cobrança por fazenda */
+.ger{display:flex;flex-direction:column;gap:6px;padding:6px 0;border-top:1px solid #EEF0F3}
+.ger:first-of-type{border-top:none}
+.btn-zap{display:flex;align-items:center;gap:5px;font-size:13px;font-weight:700;color:#fff;background:#1FA855;border-radius:999px;padding:7px 12px;min-height:34px;text-decoration:none;white-space:nowrap}
+.cobr{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:#5B6675;background:none;border:none;padding:4px 0;min-height:32px;text-align:left}
+.cobr.on{color:#1E5631}
+.chave-liga{width:30px;height:18px;border-radius:99px;background:#D5DAE1;position:relative;flex:none;transition:background .15s}
+.chave-liga span{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:left .15s}
+.cobr.on .chave-liga{background:#2E8B4E}
+.cobr.on .chave-liga span{left:14px}

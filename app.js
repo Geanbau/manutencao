@@ -58,6 +58,7 @@ function aviso(txt, ms) {
   clearTimeout(timerAviso); timerAviso = setTimeout(function () { el.hidden = true; }, ms || 3500);
 }
 var ICON = {
+  zap: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm5.3 14.2c-.2.6-1.3 1.2-1.8 1.2-.5.1-1 .2-3.3-.7-2.8-1.1-4.5-3.9-4.7-4.1-.1-.2-1.1-1.5-1.1-2.8s.7-2 1-2.3c.2-.3.5-.3.7-.3h.5c.2 0 .4 0 .6.5l.8 2c.1.2.1.4 0 .5l-.4.6-.3.4c-.1.1-.3.3-.1.6.2.3.8 1.3 1.7 2.1 1.2 1 2.1 1.3 2.4 1.5.3.1.5.1.6-.1l.8-1c.2-.3.4-.2.6-.1l1.9.9c.3.1.5.2.5.3.1.1.1.7-.1 1.3z"/></svg>',
   mais: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>',
   sair: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>',
   folha: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#5CC27A" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19c0-8 5-13 14-14-1 9-6 14-14 14z"/><path d="M5 19l7-7"/></svg>',
@@ -148,14 +149,14 @@ function carregar() {
     return carregarEstoque().then(function () { S.online = true; }).catch(function (e) { if (e.semInternet) S.online = false; else throw e; });
   }
   var q = [
-    'fazendas?select=id,nome,usa_app&order=id',
+    'fazendas?select=id,nome,usa_app,cobranca_desde&order=id',
     'maquinas?select=*&ativo=eq.true&order=patrimonio',
     'servicos?select=id,nome&ativo=eq.true&order=nome',
     'estoque?select=*&order=descricao',
     'alertas?select=*',
     'sincronizacao?select=*',
     'lancamentos?select=*&order=criado_em.desc&limit=300',
-    'perfis?select=user_id,nome,papel,fazenda_id'
+    'perfis?select=user_id,nome,papel,fazenda_id,whatsapp'
   ];
   return Promise.all(q.map(function (c) { return api('GET', '/rest/v1/' + c); })).then(function (r) {
     S.dados = { fazendas: r[0], maquinas: r[1], servicos: r[2], estoque: r[3], alertas: r[4], sinc: r[5][0] || null, lancs: r[6], perfis: r[7], em: Date.now() };
@@ -269,7 +270,16 @@ function progressoSemana(fid) {
   return { feitas: feitas, total: lista.length };
 }
 var ORDEM = { 'Vencida': 0, 'Crítica': 1, 'Atenção': 2 };
+function faltandoNaSemana(fid) { return maquinasDaFazenda(fid, true).filter(function (m) { return !lidaNaSemana(m, fid); }); }
+function linkCobranca(g) {
+  var falta = faltandoNaSemana(g.fazenda_id).map(function (m) { return m.patrimonio; });
+  var txt = saudacao() + ', ' + g.nome + '! Faltam as leituras desta semana de ' + falta.length + (falta.length === 1 ? ' máquina' : ' máquinas') +
+    ' na ' + curtoFaz(g.fazenda_id) + ': ' + falta.join(', ') + '. Consegue lançar hoje pelo app? https://geanbau.github.io/manutencao/';
+  return 'https://wa.me/' + String(g.whatsapp).replace(/\D/g, '') + '?text=' + encodeURIComponent(txt);
+}
+function cobrancaLigada(fid) { var f = fazenda(fid); return !!(f && f.cobranca_desde); }
 function alertasDe(fid) {
+  if (!admin() && S.perfil && !cobrancaLigada(S.perfil.fazenda_id)) return [];   // fase de implantação: gerente ainda não vê avisos
   return D().alertas.filter(function (a) { return fid == null || a.fazenda_id === fid; })
     .sort(function (a, b) { return (ORDEM[a.situacao] - ORDEM[b.situacao]) || ((a.faltam || 0) - (b.faltam || 0)); });
 }
@@ -358,8 +368,12 @@ function telaInicio() {
     '<span style="font-size:13px;color:#3E4A59"><b>Leituras desta semana:</b> ' + p.feitas + ' de ' + p.total + '</span>' +
     '<div class="progresso"><div style="width:' + pct + '%"></div></div></div>' +
     '<button class="btn-mini" data-a="aba" data-t="leituras">Lançar →</button></div>' +
-    '<section class="cartao"><div class="cab"><h2>Precisa de atenção</h2><span class="peq">na sua fazenda</span></div>' +
-    (al.length ? al.map(function (a) { return linhaAlerta(a); }).join('') : '<div class="vazio">Nada vencido. Tudo em dia ✓</div>') + '</section>' +
+    (cobrancaLigada(fid)
+      ? '<section class="cartao"><div class="cab"><h2>Precisa de atenção</h2><span class="peq">na sua fazenda</span></div>' +
+        (al.length ? al.map(function (a) { return linhaAlerta(a); }).join('') : '<div class="vazio">Nada vencido. Tudo em dia ✓</div>') + '</section>'
+      : '<section class="cartao pad" style="background:#EEF4F0;border-color:#CFE3D6"><h2 style="font-size:15px;color:#1E5631">Começando a usar o app</h2>' +
+        '<span style="font-size:14px;color:#1E5631;line-height:1.5">Por enquanto é só uma coisa: <b>toda semana, lance o horímetro de todas as máquinas</b> da fazenda em <b>Leituras</b>. ' +
+        'Fez alguma manutenção? Lance em <b>Manutenção</b>. Os avisos de manutenção vencida vão aparecer aqui quando o Gean liberar.</span></section>') +
     avisoSemDados() +
     '<div class="rodape-info">' + ICON.check + (ultimoRecebido ? 'Último lançamento recebido pelo escritório: ' + quando(ultimoRecebido) : 'Escritório atualizado: ' + (D().sinc ? quando(D().sinc.ultima_do_computador) : '—')) + '</div>' +
     '</main>';
@@ -388,8 +402,12 @@ function telaGean() {
     (gerentes.length ? gerentes.map(function (g) {
       var p = progressoSemana(g.fazenda_id), ok = p.total && p.feitas >= p.total;
       var st = p.feitas === 0 ? 'nenhuma ainda' : p.feitas + ' de ' + p.total + ' enviadas';
-      return '<div style="display:flex;align-items:center;gap:10px;min-height:36px"><div style="flex:1;display:flex;flex-direction:column"><span style="font-size:14px;font-weight:600">' + esc(g.nome) + '</span><span class="peq">' + esc(curtoFaz(g.fazenda_id)) + '</span></div>' +
-        '<span class="st" style="font-size:12px;padding:5px 10px;' + (ok ? 'background:#EEF4F0;color:#1E5631' : 'background:#FFF7DB;color:#7A5600') + '">' + st + '</span></div>';
+      var liga = cobrancaLigada(g.fazenda_id), fz = fazenda(g.fazenda_id);
+      var zap = (!ok && g.whatsapp) ? '<a class="btn-zap" href="' + linkCobranca(g) + '">' + ICON.zap + 'Cobrar</a>' : '';
+      return '<div class="ger"><div style="display:flex;align-items:center;gap:10px;min-height:36px"><div style="flex:1;display:flex;flex-direction:column"><span style="font-size:14px;font-weight:600">' + esc(g.nome) + '</span><span class="peq">' + esc(curtoFaz(g.fazenda_id)) + '</span></div>' +
+        '<span class="st" style="font-size:12px;padding:5px 10px;' + (ok ? 'background:#EEF4F0;color:#1E5631' : 'background:#FFF7DB;color:#7A5600') + '">' + st + '</span>' + zap + '</div>' +
+        '<button class="cobr' + (liga ? ' on' : '') + '" data-a="cobranca" data-id="' + g.fazenda_id + '"><span class="chave-liga"><span></span></span>' +
+        (liga ? 'Cobrança ligada desde ' + dataBR(fz.cobranca_desde) : 'Cobrança desligada · fase de implantação') + '</button></div>';
     }).join('') : '<span class="peq">Nenhum gerente nesta fazenda.</span>') + '</section>' +
     '<section class="cartao"><div class="cab"><h2 style="font-size:15px">Precisa de atenção</h2><span class="peq">' + al.length + (al.length === 1 ? ' máquina' : ' máquinas') + '</span></div>' +
     (al.length ? al.map(function (a) { return linhaAlerta(a, f == null); }).join('') : '<div class="vazio">Nada vencido ✓</div>') + '</section>' +
@@ -805,7 +823,15 @@ function deNovo(id) {
 function folha() {
   var f = S.folha; if (!f) return '';
   var corpo = '', titulo = '';
-  if (f.tipo === 'sair') {
+  if (f.tipo === 'cobranca') {
+    var lig = cobrancaLigada(f.id), ger = D().perfis.filter(function (p) { return p.papel === 'gerente' && p.fazenda_id === f.id; }).map(function (p) { return p.nome; }).join(' e ') || 'o gerente';
+    titulo = (lig ? 'Desligar' : 'Ligar') + ' a cobrança · ' + curtoFaz(f.id);
+    corpo = lig
+      ? '<p style="margin:0;font-size:15px;line-height:1.45">' + esc(ger) + ' deixa de ver os avisos de manutenção vencida e volta para a fase de implantação.</p>'
+      : '<p style="margin:0;font-size:15px;line-height:1.45">A partir de hoje, <b>' + esc(ger) + '</b> passa a ver na tela inicial os avisos de manutenção vencida da ' + esc(curtoFaz(f.id)) + '.</p>' +
+        '<div class="alerta-box">Ligue quando o acerto inicial dessa fazenda estiver feito, para ele não receber uma lista de atrasos antigos.</div>';
+    corpo += '<button class="btn" data-a="cobranca-ok">' + (lig ? 'Desligar cobrança' : 'Ligar cobrança') + '</button><button class="btn2" data-a="fecha">Cancelar</button>';
+  } else if (f.tipo === 'sair') {
     titulo = 'Sair da conta';
     corpo = '<p style="margin:0;font-size:15px;line-height:1.45">Sair da conta de <b>' + esc(S.perfil ? S.perfil.nome : '') + '</b> neste celular? Depois é só entrar com outro usuário.</p>' +
       (S.fila.length ? '<div class="erro-box"><b>Atenção:</b> ' + S.fila.length + ' lançamento(s) ainda não foram enviados (falta internet). Se sair agora, eles vão junto com a próxima pessoa que entrar. Melhor enviar antes.</div>' : '') +
@@ -866,6 +892,15 @@ var A = {
   voltar: function () { if (history.length > 1) history.back(); else ir('inicio'); },
   atualizar: function () { aviso('Atualizando…', 1500); if (tela() === 'maquina') carregarHistorico(Number(paramHash('id')), true); sincronizarTudo(true); },
   sair: function () { S.folha = { tipo: 'sair' }; render(); },
+  cobranca: function (el) { S.folha = { tipo: 'cobranca', id: Number(el.dataset.id) }; render(); },
+  'cobranca-ok': function (el) {
+    var id = S.folha.id, ligar = !cobrancaLigada(id);
+    el.disabled = true; el.textContent = 'Salvando…';
+    api('PATCH', '/rest/v1/fazendas?id=eq.' + id, { cobranca_desde: ligar ? hojeISO() : null }, 'return=minimal')
+      .then(function () { return carregar(); })
+      .then(function () { S.folha = null; aviso(ligar ? 'Cobrança ligada ✓' : 'Cobrança desligada'); render(); })
+      .catch(function (e) { el.disabled = false; el.textContent = 'Tentar de novo'; aviso(e.semInternet ? 'Sem internet agora.' : 'Erro: ' + e.message, 5000); });
+  },
   'sair-ok': function () { S.folha = null; sair(); location.hash = 'inicio'; },
   faz: function (el) { S.fazSel = el.dataset.id ? Number(el.dataset.id) : null; S.leit.fazenda_id = null; S.leit.valores = {}; S.leit.extras = []; render(); },
   'escolhe-faz': function (el) {

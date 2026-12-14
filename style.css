@@ -142,3 +142,10 @@ textarea.inp{resize:none}
 .est-tag{font-size:10px;font-weight:700;text-transform:uppercase;border-radius:6px;padding:1px 6px;margin-left:4px;vertical-align:middle}
 .est-tag.novo{background:#EEF4F0;color:#1E6B3A}
 .est-tag.acabou{background:#FBECEC;color:#B4232A}
+
+/* logomarca, botão Sair e "Manter conectado" */
+.logo{width:26px;height:26px;object-fit:contain;display:block}
+.btn-sair{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:600;color:#C9D1E6;background:rgba(255,255,255,.08);border:1px solid #3A4A7A;border-radius:999px;padding:6px 10px;min-height:34px}
+.btn-sair:active{background:rgba(255,255,255,.18)}
+.manter{display:flex;align-items:center;gap:10px;font-size:14px;color:#3E4A59;min-height:40px}
+.manter input{width:20px;height:20px;accent-color:#1E6B3A}

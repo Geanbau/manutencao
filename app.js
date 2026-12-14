@@ -7,12 +7,13 @@ var SUPABASE_URL = 'https://ikctmapqmjfcmxmllvnz.supabase.co';
 var SUPABASE_KEY = 'sb_publishable_-3Pc3iKVVPlM_Br6ypHxwg_u75ox4Q8'; // chave pública (segura com as regras do banco)
 var DOMINIO = 'bauagricola.example';
 var LIMITE_SALTO = { h: 300, km: 8000 };
+var LOGO = '<img class="logo" src="logo-marca.png" alt="" width="26" height="26">';
 var LINK_APK = 'https://github.com/Geanbau/manutencao/releases/latest/download/BauAgricola-Manutencao.apk';
 var DENTRO_DO_APK = /BauAgricolaApp/.test(navigator.userAgent);
 function linkApk(escuro) { return DENTRO_DO_APK ? '' : '<a href="' + LINK_APK + '" style="font-size:13px;font-weight:600;' + (escuro ? 'color:#9FE0B4' : 'color:#1E6B3A') + '">⬇ Baixar app para Android (APK)</a>'; } // acima disso numa leitura, pede para conferir
 
 var S = {
-  sessao: ler('sessao'), perfil: ler('perfil'), dados: ler('dados') || null, estdef: ler('estdef') || null,
+  sessao: lerSessao(), perfil: ler('perfil'), dados: ler('dados') || null, estdef: ler('estdef') || null,
   est: { loc: -1, busca: '', mudou: false },
   fila: ler('fila') || [], online: navigator.onLine,
   fazSel: null, folha: null, filtroMaq: null,
@@ -22,6 +23,8 @@ var S = {
 
 /* ---------------- utilidades ---------------- */
 function ler(k) { try { return JSON.parse(localStorage.getItem('bau_' + k)); } catch (e) { return null; } }
+function manterConectado() { try { return localStorage.getItem('bau_manter') !== '0'; } catch (e) { return true; } }
+function lerSessao() { var s = ler('sessao'); if (s) return s; try { return JSON.parse(sessionStorage.getItem('bau_sessao')); } catch (e) { return null; } }
 function grava(k, v) { try { localStorage.setItem('bau_' + k, JSON.stringify(v)); } catch (e) {} }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function hojeISO() { var d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); }
@@ -55,6 +58,7 @@ function aviso(txt, ms) {
   clearTimeout(timerAviso); timerAviso = setTimeout(function () { el.hidden = true; }, ms || 3500);
 }
 var ICON = {
+  sair: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>',
   folha: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#5CC27A" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19c0-8 5-13 14-14-1 9-6 14-14 14z"/><path d="M5 19l7-7"/></svg>',
   chave: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg>',
   relogio: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 13l4-3"/><path d="M9 2h6"/></svg>',
@@ -88,17 +92,25 @@ function req(metodo, caminho, corpo, extras) {
 }
 function guardarSessao(j) {
   S.sessao = { access: j.access_token, refresh: j.refresh_token, exp: Date.now() + (j.expires_in || 3600) * 1000, uid: j.user && j.user.id };
-  grava('sessao', S.sessao);
+  if (manterConectado()) { grava('sessao', S.sessao); try { sessionStorage.removeItem('bau_sessao'); } catch (e) {} }
+  else { try { sessionStorage.setItem('bau_sessao', JSON.stringify(S.sessao)); } catch (e) {} localStorage.removeItem('bau_sessao'); }
 }
+var renovando = null;
 function garantirToken() {
   if (!S.sessao) return Promise.reject(new ErroServidor(401, 'Sem login'));
   if (Date.now() < S.sessao.exp - 60000) return Promise.resolve();
-  return req('POST', '/auth/v1/token?grant_type=refresh_token', { refresh_token: S.sessao.refresh }, { semToken: true })
+  if (renovando) return renovando;          // uma renovação por vez; os outros pedidos esperam ela
+  var antes = S.sessao.refresh;
+  renovando = req('POST', '/auth/v1/token?grant_type=refresh_token', { refresh_token: antes }, { semToken: true })
     .then(guardarSessao)
     .catch(function (e) {
       if (e.semInternet) throw e;
-      sair(true); throw e;
-    });
+      // só desloga se o servidor recusou o login de verdade (não por erro passageiro)
+      if ((e.status === 400 || e.status === 401) && S.sessao && S.sessao.refresh === antes) { sair(true); render(); }
+      throw e;
+    })
+    .then(function (r) { renovando = null; return r; }, function (e) { renovando = null; throw e; });
+  return renovando;
 }
 function api(metodo, caminho, corpo, prefer) {
   return garantirToken().then(function () { return req(metodo, caminho, corpo, { prefer: prefer }); });
@@ -121,6 +133,7 @@ function sair(silencioso) {
   S.sessao = null; S.perfil = null; S.dados = null;
   Object.keys(localStorage).forEach(function (k) { if (k.indexOf('bau_hist_') === 0) localStorage.removeItem(k); }); HIST = {};
   S.estdef = null; ['sessao', 'perfil', 'dados', 'estdef'].forEach(function (k) { localStorage.removeItem('bau_' + k); });
+  try { sessionStorage.removeItem('bau_sessao'); } catch (e) {}
   if (!silencioso) render();
 }
 
@@ -272,7 +285,7 @@ function render() {
   if (!S.sessao || !S.perfil) { app.innerHTML = telaLogin(); return; }
   var t = tela(), html;
   if (soEstoque()) t = 'estoque';
-  if (t === 'estoque') { app.innerHTML = telaEstoque() + menu(t); return; }
+  if (t === 'estoque') { app.innerHTML = telaEstoque() + menu(t) + folha(); return; }
   if (t === 'manutencao' && !S.man) novaManutencao();
   if (admin() && (t === 'leituras' || t === 'manutencao') && !formFazenda(t)) t = 'escolher-' + t;
   if (t === 'leituras') html = telaLeituras();
@@ -291,11 +304,12 @@ function formFazenda(t) {
 }
 
 function telaLogin() {
-  return '<div class="login"><div style="display:flex;align-items:center;gap:10px">' + ICON.folha + '<b style="font-size:17px">Baú Agrícola</b></div>' +
+  return '<div class="login"><div style="display:flex;align-items:center;gap:10px">' + LOGO.replace(/26/g, '34') + '<b style="font-size:17px">Baú Agrícola</b></div>' +
     '<div><h1>Manutenção das máquinas</h1><p>Lançamentos de manutenção e leituras direto da fazenda.</p></div>' +
     '<form class="cx" id="form-login">' +
     '<div class="campo"><label class="lbl" for="usu">Usuário</label><input class="inp" id="usu" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="ex.: tiago"></div>' +
     '<div class="campo"><label class="lbl" for="sen">Senha</label><input class="inp" id="sen" type="password" autocomplete="current-password"></div>' +
+    '<label class="manter"><input type="checkbox" id="manter"' + (manterConectado() ? ' checked' : '') + '> Manter conectado neste celular</label>' +
     '<div id="login-erro" class="msg-ruim"></div>' +
     '<button class="btn" id="btn-entrar" type="submit">Entrar</button></form>' +
     '<p style="font-size:12px">Esqueceu a senha? Fale com o Gean.</p>' + linkApk(true) + '</div>';
@@ -314,6 +328,10 @@ function menu(t) {
   }).join('') + '</div></nav>';
 }
 
+function topoDireita() {
+  return '<span style="display:flex;align-items:center;gap:4px">' + topoOnline() +
+    '<button class="btn-sair" data-a="sair" aria-label="Sair da conta">' + ICON.sair + 'Sair</button></span>';
+}
 function topoOnline() {
   var off = !S.online || S.fila.length;
   var txt = !S.online ? 'Sem internet' : (S.fila.length ? S.fila.length + ' para enviar' : 'Online');
@@ -333,7 +351,7 @@ function telaInicio() {
   var fid = S.perfil.fazenda_id, p = progressoSemana(fid), al = alertasDe(fid);
   var pct = p.total ? Math.round(100 * p.feitas / p.total) : 0;
   var ultimoRecebido = D().lancs.filter(function (l) { return l.importado_em; }).map(function (l) { return l.importado_em; }).sort().pop();
-  return '<header class="topo"><div class="topo-linha"><span class="marca">' + ICON.folha + 'Baú Agrícola</span>' + topoOnline() + '</div>' +
+  return '<header class="topo"><div class="topo-linha"><span class="marca">' + LOGO + 'Baú Agrícola</span>' + topoDireita() + '</div>' +
     '<div><div class="ola">' + saudacao() + ', ' + esc(S.perfil.nome) + '</div><div class="sub">' + esc(nomeFaz(fid)) + ' · ' + maquinasDaFazenda(fid).length + ' máquinas</div></div></header>' +
     '<main><div class="grade2">' +
     '<button class="atalho verde" data-a="nova-man">' + ICON.chave + 'Lançar manutenção</button>' +
@@ -363,7 +381,7 @@ function telaGean() {
   var al = alertasDe(f);
   var feed = lancsVivos().filter(function (l) { return f == null || l.fazenda_id === f; }).slice(0, 15);
   var sinc = D().sinc && D().sinc.ultima_do_computador;
-  return '<header class="topo"><div class="topo-linha"><span class="marca">' + ICON.folha + 'Baú Agrícola</span>' + topoOnline() + '</div>' +
+  return '<header class="topo"><div class="topo-linha"><span class="marca">' + LOGO + 'Baú Agrícola</span>' + topoDireita() + '</div>' +
     '<div><div class="ola">' + saudacao() + ', ' + esc(S.perfil.nome) + '</div><div class="sub">' + (f == null ? 'Todas as fazendas' : esc(nomeFaz(f))) + ' · computador sincronizado ' + (sinc ? quando(sinc).toLowerCase() : 'nunca') + '</div></div>' +
     '<div class="chips-faz" role="tablist">' + chips + '</div></header>' +
     '<main><div class="grade2">' +
@@ -578,7 +596,7 @@ function telaEstoque() {
   var chips = locais.length > 1 ? '<div class="chips-faz" role="tablist">' + [{ i: -1, nome: 'Todos' }].concat(locais.map(function (l, i) { return { i: i, nome: l }; })).map(function (z) {
     return '<button class="chip-faz' + (L === z.i ? ' on' : '') + '" data-a="est-loc" data-i="' + z.i + '">' + esc(z.nome) + '</button>';
   }).join('') + '</div>' : '';
-  var cab = '<header class="topo"><div class="topo-linha"><span class="marca">' + ICON.folha + 'Baú Agrícola</span>' + topoOnline() + '</div>' +
+  var cab = '<header class="topo"><div class="topo-linha"><span class="marca">' + LOGO + 'Baú Agrícola</span>' + topoDireita() + '</div>' +
     '<div><div class="ola">' + (soEstoque() ? saudacao() + ', ' + esc(S.perfil.nome) : 'Estoque de defensivos') + '</div><div class="sub">' +
     (E && E.data ? 'Relatório do Gerente Rural de ' + esc(E.data) : 'Ainda não chegou nenhum relatório') +
     (locais.length === 1 ? ' · ' + esc(locais[0]) : '') + '</div></div>' + chips + '</header>';
@@ -759,7 +777,12 @@ function deNovo(id) {
 function folha() {
   var f = S.folha; if (!f) return '';
   var corpo = '', titulo = '';
-  if (f.tipo === 'maq' || f.tipo === 'chegou') {
+  if (f.tipo === 'sair') {
+    titulo = 'Sair da conta';
+    corpo = '<p style="margin:0;font-size:15px;line-height:1.45">Sair da conta de <b>' + esc(S.perfil ? S.perfil.nome : '') + '</b> neste celular? Depois é só entrar com outro usuário.</p>' +
+      (S.fila.length ? '<div class="erro-box"><b>Atenção:</b> ' + S.fila.length + ' lançamento(s) ainda não foram enviados (falta internet). Se sair agora, eles vão junto com a próxima pessoa que entrar. Melhor enviar antes.</div>' : '') +
+      '<button class="btn" style="background:#A61B1B" data-a="sair-ok">Sair</button><button class="btn2" data-a="fecha">Cancelar</button>';
+  } else if (f.tipo === 'maq' || f.tipo === 'chegou') {
     titulo = f.tipo === 'chegou' ? 'Qual máquina chegou?' : 'Escolha a máquina';
     var fid = f.tipo === 'chegou' ? fidLeitura() : S.man.fazenda_id;
     var lista = f.todas || f.tipo === 'chegou' ? D().maquinas.slice() : maquinasDaFazenda(fid);
@@ -814,7 +837,8 @@ var A = {
   },
   voltar: function () { if (history.length > 1) history.back(); else ir('inicio'); },
   atualizar: function () { aviso('Atualizando…', 1500); if (tela() === 'maquina') carregarHistorico(Number(paramHash('id')), true); sincronizarTudo(true); },
-  sair: function () { if (confirm('Sair do app neste celular?')) { sair(); } },
+  sair: function () { S.folha = { tipo: 'sair' }; render(); },
+  'sair-ok': function () { S.folha = null; sair(); location.hash = 'inicio'; },
   faz: function (el) { S.fazSel = el.dataset.id ? Number(el.dataset.id) : null; S.leit.fazenda_id = null; S.leit.valores = {}; S.leit.extras = []; render(); },
   'escolhe-faz': function (el) {
     var id = Number(el.dataset.id);
@@ -903,6 +927,7 @@ document.addEventListener('submit', function (ev) {
   var u = document.getElementById('usu').value, s = document.getElementById('sen').value, err = document.getElementById('login-erro'), b = document.getElementById('btn-entrar');
   if (!u.trim() || !s) { err.textContent = 'Preencha usuário e senha.'; return; }
   b.disabled = true; b.textContent = 'Entrando…'; err.textContent = '';
+  try { localStorage.setItem('bau_manter', document.getElementById('manter').checked ? '1' : '0'); } catch (e2) {}
   entrar(u, s).then(function () { S.fazSel = null; location.hash = 'inicio'; render(); return sincronizarTudo(); })
     .catch(function (e) {
       b.disabled = false; b.textContent = 'Entrar';

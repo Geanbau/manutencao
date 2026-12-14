@@ -58,6 +58,7 @@ function aviso(txt, ms) {
   clearTimeout(timerAviso); timerAviso = setTimeout(function () { el.hidden = true; }, ms || 3500);
 }
 var ICON = {
+  mais: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>',
   sair: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>',
   folha: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#5CC27A" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19c0-8 5-13 14-14-1 9-6 14-14 14z"/><path d="M5 19l7-7"/></svg>',
   chave: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg>',
@@ -284,8 +285,9 @@ function render() {
   var app = document.getElementById('app');
   if (!S.sessao || !S.perfil) { app.innerHTML = telaLogin(); return; }
   var t = tela(), html;
-  if (soEstoque()) t = 'estoque';
+  if (soEstoque() && t !== 'mais') t = 'estoque';
   if (t === 'estoque') { app.innerHTML = telaEstoque() + menu(t) + folha(); return; }
+  if (t === 'mais') { app.innerHTML = telaMais() + menu(t) + folha(); return; }
   if (t === 'manutencao' && !S.man) novaManutencao();
   if (admin() && (t === 'leituras' || t === 'manutencao') && !formFazenda(t)) t = 'escolher-' + t;
   if (t === 'leituras') html = telaLeituras();
@@ -316,22 +318,18 @@ function telaLogin() {
 }
 
 function menu(t) {
-  var abas = [['inicio', 'Início', ICON.casa], ['leituras', 'Leituras', ICON.relogio], ['manutencao', 'Manutenção', ICON.chave], ['enviados', 'Enviados', ICON.lista]];
-  if (!admin()) abas.splice(3, 0, ['maquinas', 'Máquinas', ICON.trator]);
-  abas.push(['estoque', 'Estoque', ICON.caixa]);
-  if (soEstoque()) return '';
+  var abas = soEstoque() ? [['estoque', 'Estoque', ICON.caixa]]
+    : [['inicio', 'Início', ICON.casa], ['leituras', 'Leituras', ICON.relogio], ['manutencao', 'Manutenção', ICON.chave], ['estoque', 'Estoque', ICON.caixa]];
+  abas.push(['mais', 'Mais', ICON.mais]);
   var pend = S.fila.length;
   return '<nav class="menu"><div class="menu-in">' + abas.map(function (a) {
-    var on = t === a[0] || t === 'escolher-' + a[0] || (t === 'maquina' && a[0] === 'maquinas');
+    var on = t === a[0] || t === 'escolher-' + a[0] || (a[0] === 'mais' && ['maquinas', 'maquina', 'enviados'].indexOf(t) >= 0);
     return '<button class="aba' + (on ? ' on' : '') + '" data-a="aba" data-t="' + a[0] + '">' + a[2] +
-      (a[0] === 'enviados' && pend ? '<span class="badge">' + pend + '</span>' : '') + a[1] + '</button>';
+      (a[0] === 'mais' && pend ? '<span class="badge">' + pend + '</span>' : '') + a[1] + '</button>';
   }).join('') + '</div></nav>';
 }
 
-function topoDireita() {
-  return '<span style="display:flex;align-items:center;gap:4px">' + topoOnline() +
-    '<button class="btn-sair" data-a="sair" aria-label="Sair da conta">' + ICON.sair + 'Sair</button></span>';
-}
+function topoDireita() { return topoOnline(); }
 function topoOnline() {
   var off = !S.online || S.fila.length;
   var txt = !S.online ? 'Sem internet' : (S.fila.length ? S.fila.length + ' para enviar' : 'Online');
@@ -364,7 +362,6 @@ function telaInicio() {
     (al.length ? al.map(function (a) { return linhaAlerta(a); }).join('') : '<div class="vazio">Nada vencido. Tudo em dia ✓</div>') + '</section>' +
     avisoSemDados() +
     '<div class="rodape-info">' + ICON.check + (ultimoRecebido ? 'Último lançamento recebido pelo escritório: ' + quando(ultimoRecebido) : 'Escritório atualizado: ' + (D().sinc ? quando(D().sinc.ultima_do_computador) : '—')) + '</div>' +
-    '<div class="rodape-info" style="justify-content:space-between"><button class="btn-mini" style="background:none;color:#5B6675" data-a="sair">Sair do app</button>' + linkApk() + '</div>' +
     '</main>';
 }
 function avisoSemDados() {
@@ -387,7 +384,6 @@ function telaGean() {
     '<main><div class="grade2">' +
     '<button class="atalho verde" data-a="nova-man">' + ICON.chave + 'Lançar manutenção</button>' +
     '<button class="atalho" data-a="aba" data-t="leituras">' + ICON.relogio + 'Lançar leituras</button></div>' +
-    '<button class="btn2" data-a="ver-maquinas">' + ICON.trator + 'Máquinas e histórico</button>' +
     '<section class="cartao pad"><h2 style="font-size:15px">Leituras desta semana</h2>' +
     (gerentes.length ? gerentes.map(function (g) {
       var p = progressoSemana(g.fazenda_id), ok = p.total && p.feitas >= p.total;
@@ -400,7 +396,7 @@ function telaGean() {
     '<section class="cartao"><div class="cab"><h2 style="font-size:15px">Últimos lançamentos dos gerentes</h2><button class="btn-mini" data-a="aba" data-t="enviados">Ver todos</button></div>' +
     (feed.length ? feed.map(itemLanc).join('') : '<div class="vazio">Nenhum lançamento ainda.</div>') + '</section>' +
     avisoSemDados() +
-    '<div class="rodape-info" style="justify-content:space-between"><button class="btn-mini" style="background:none;color:#5B6675" data-a="sair">Sair do app</button>' + linkApk() + '</div></main>';
+    '</main>';
 }
 
 function telaEscolherFazenda(destino) {
@@ -623,8 +619,40 @@ function telaEstoque() {
       (lista.length ? '' : '<div class="cartao pad"><span class="peq">Nenhum produto encontrado.</span></div>') +
       (E.recebido_em ? '<p class="peq" style="margin:0">Atualizado no app ' + esc(quando(E.recebido_em).toLowerCase()) + '. As quantidades vêm do Gerente Rural.</p>' : '');
   }
-  var rod = soEstoque() ? '<div class="rodape-info" style="justify-content:space-between"><button class="btn-mini" style="background:none;color:#5B6675" data-a="sair">Sair do app</button>' + linkApk() + '</div>' : '';
+  var rod = '';
   return cab + '<main>' + corpo + rod + '</main>';
+}
+
+function telaMais() {
+  var P = S.perfil, pend = S.fila.length;
+  var quem = P.papel === 'admin' ? 'Administrador · todas as fazendas' : (P.papel === 'estoque' ? 'Acesso ao estoque' : nomeFaz(P.fazenda_id));
+  var nLanc = D().lancs.length;
+  var item = function (acao, extra, icone, titulo, sub, direita) {
+    return '<button class="linha" data-a="' + acao + '"' + (extra || '') + '><span class="ini" style="background:#EEF4F0;color:#1E6B3A">' + icone + '</span>' +
+      '<span class="meio"><span class="t1">' + titulo + '</span>' + (sub ? '<span class="t2">' + sub + '</span>' : '') + '</span>' + (direita || '') + ICON.seta + '</button>';
+  };
+  var pequeno = function (svg) { return svg.replace(/width="2\d" height="2\d"/, 'width="18" height="18"'); };
+  var opcoes = '';
+  if (!soEstoque()) {
+    opcoes += item('ver-maquinas', '', pequeno(ICON.trator), 'Máquinas e histórico', 'Lista das máquinas, manutenções e leituras de cada uma');
+    opcoes += item('aba', ' data-t="enviados"', pequeno(ICON.lista), admin() ? 'Lançamentos dos gerentes' : 'Meus lançamentos',
+      pend ? '<b style="color:#A6450B">' + pend + ' guardado(s) no celular, falta enviar</b>' : 'O que foi enviado e se o escritório já recebeu',
+      pend ? '<span class="badge" style="position:static;margin:0">' + pend + '</span>' : '');
+  }
+  if (!DENTRO_DO_APK) {
+    opcoes += '<a class="linha" href="' + LINK_APK + '"><span class="ini" style="background:#EEF4F0;color:#1E6B3A">⬇</span>' +
+      '<span class="meio"><span class="t1">Baixar app para Android</span><span class="t2">Instala o app de verdade no celular (arquivo APK)</span></span>' + ICON.seta + '</a>';
+  } else {
+    var v = (navigator.userAgent.match(/BauAgricolaApp\/(\d+)/) || [])[1];
+    opcoes += '<a class="linha" href="' + LINK_APK + '"><span class="ini" style="background:#EEF4F0;color:#1E6B3A">⬇</span>' +
+      '<span class="meio"><span class="t1">Baixar a versão mais nova do app</span><span class="t2">Você está na versão ' + esc(v || '1') + ' do app Android</span></span>' + ICON.seta + '</a>';
+  }
+  return '<header class="topo"><div class="topo-linha"><span class="marca">' + LOGO + 'Baú Agrícola</span>' + topoOnline() + '</div>' +
+    '<div style="display:flex;align-items:center;gap:12px"><span class="ini" style="width:44px;height:44px;font-size:18px;background:#2E3D6B;color:#fff">' + esc((P.nome || '?').charAt(0).toUpperCase()) + '</span>' +
+    '<div><div class="ola" style="font-size:20px">' + esc(P.nome) + '</div><div class="sub">' + esc(quem) + '</div></div></div></header>' +
+    '<main><section class="cartao">' + opcoes + '</section>' +
+    '<button class="btn2" style="color:#A61B1B;border-color:#F1C4C4" data-a="sair">' + ICON.sair + 'Sair da conta</button>' +
+    '<p class="peq" style="margin:0;text-align:center">Baú Agrícola · ' + (manterConectado() ? 'conectado neste celular' : 'sai ao fechar o app') + '</p></main>';
 }
 
 function telaMaquinas() {

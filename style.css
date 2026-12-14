@@ -149,3 +149,7 @@ textarea.inp{resize:none}
 .btn-sair:active{background:rgba(255,255,255,.18)}
 .manter{display:flex;align-items:center;gap:10px;font-size:14px;color:#3E4A59;min-height:40px}
 .manter input{width:20px;height:20px;accent-color:#1E6B3A}
+
+/* tela "Mais" */
+a.linha{color:#1F2933;text-decoration:none}
+.btn2 svg{flex:none}

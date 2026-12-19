@@ -447,7 +447,7 @@ function telaLeituras() {
       '<label><span class="sr">Leitura de hoje da ' + esc(m.patrimonio) + '</span><input type="text" inputmode="decimal" placeholder="—" data-in="leit" data-id="' + m.id + '" value="' + esc(S.leit.valores[m.id] || '') + '"></label></div>';
   }).join('');
   return barra('Leituras da semana', nomeFaz(fid)) +
-    '<main><p style="margin:0;font-size:13px;color:#3E4A59;line-height:1.45">Digite o horímetro (ou km) de cada máquina. Deixe em branco a que não foi lida.</p>' +
+    '<main>' + (admin() ? '<button class="btn-mini" style="align-self:flex-start" data-a="trocar-faz" data-t="leituras">⇄ Trocar fazenda</button>' : '') + '<p style="margin:0;font-size:13px;color:#3E4A59;line-height:1.45">Digite o horímetro (ou km) de cada máquina. Deixe em branco a que não foi lida.</p>' +
     '<div class="campo"><label class="lbl" for="leit-data">Data da leitura</label><input class="inp" type="date" id="leit-data" data-in="leit-data" value="' + esc(S.leit.data) + '" max="' + hojeISO() + '"></div>' +
     avisoSemDados() +
     '<section class="cartao">' + (linhas || '<div class="vazio">Nenhuma máquina nesta fazenda.</div>') + '</section>' +
@@ -499,7 +499,7 @@ function enviarLeituras(btn) {
   if (!linhas.length) return;
   btn.disabled = true; btn.textContent = 'Enviando…';
   lancar(linhas).then(function (r) {
-    S.leit.valores = {}; S.leit.extras = [];
+    S.leit.valores = {}; S.leit.extras = []; if (admin()) S.leit.fazenda_id = null;
     aviso(r.enviado ? linhas.length + (linhas.length === 1 ? ' leitura enviada ✓' : ' leituras enviadas ✓') : 'Sem internet: guardado no celular. Envia sozinho quando voltar o sinal.', 4500);
     ir('inicio');
   }).catch(function (e) { btn.disabled = false; atualizarResumoLeituras(); aviso('Não deu certo: ' + e.message, 6000); });
@@ -529,7 +529,7 @@ function telaManutencao() {
   }).join('');
   var ult = m ? ultimaConhecida(m) : null;
   return barra(corr ? 'Corrigir manutenção' : 'Lançar manutenção', nomeFaz(F.fazenda_id)) +
-    '<main>' + (corr ? '<div class="alerta-box">Você está <b>corrigindo</b> um lançamento. O Gean vai ver que foi corrigido e o que era antes.</div>' : '') +
+    '<main>' + (admin() && !corr ? '<button class="btn-mini" style="align-self:flex-start" data-a="trocar-faz" data-t="manutencao">⇄ Trocar fazenda</button>' : '') + '' + (corr ? '<div class="alerta-box">Você está <b>corrigindo</b> um lançamento. O Gean vai ver que foi corrigido e o que era antes.</div>' : '') +
     avisoSemDados() +
     '<div class="campo"><span class="lbl">Máquina</span><button class="seletor' + (m ? '' : ' vazio-sel') + '" data-a="escolher-maq" ' + (corr ? 'disabled' : '') + '>' +
     '<span style="flex:1;display:flex;flex-direction:column;gap:2px">' + (m ? '<span style="font-size:16px;font-weight:700">' + esc(m.patrimonio) + ' · ' + esc(nomeMaq(m)) + '</span><span class="t2">Última leitura: ' + fmt(ult) + ' ' + un + (m.ultima_data ? ' (' + dataBR(m.ultima_data) + ')' : '') + '</span>' : '<span style="font-size:16px">Toque para escolher a máquina</span>') +
@@ -886,6 +886,11 @@ var A = {
   aba: function (el) {
     var t = el.dataset.t;
     if (t === 'manutencao' && (!S.man || S.man.corrige_id)) novaManutencao();
+    if (admin() && S.fazSel == null) {
+      var digitou = Object.keys(S.leit.valores).some(function (k) { return String(S.leit.valores[k] || '').trim(); });
+      if (t === 'leituras' && !digitou) { S.leit.fazenda_id = null; S.leit.extras = []; }
+      if (t === 'manutencao' && S.man && !S.man.frota_id && !S.man.corrige_id) S.man.fazenda_id = null;
+    }
     if (t === 'enviados') S.filtroMaq = null;
     ir(t);
   },
@@ -908,6 +913,12 @@ var A = {
     if (el.dataset.t === 'leituras') { S.leit.fazenda_id = id; S.leit.valores = {}; S.leit.extras = []; }
     else { if (!S.man) novaManutencao(); S.man.fazenda_id = id; }
     render();
+  },
+  'trocar-faz': function (el) {
+    S.fazSel = null;   // senão a fazenda filtrada na tela inicial volta a ser escolhida sozinha
+    if (el.dataset.t === 'leituras') { S.leit.fazenda_id = null; S.leit.valores = {}; S.leit.extras = []; }
+    else { S.man.fazenda_id = null; S.man.frota_id = null; S.man.insumos = []; }
+    render(); window.scrollTo(0, 0);
   },
   'nova-man': function () { novaManutencao(); ir('manutencao'); },
   'man-maq': function (el) { var m = maquina(Number(el.dataset.id)); S.folha = null; novaManutencao(m.id, admin() ? m.fazenda_atual_id : null); ir('manutencao'); },

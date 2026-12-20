@@ -1,6 +1,7 @@
 /* Baú Agrícola — app de manutenção para o celular.
-   O celular só ESCREVE na caixa de entrada (tabela "lancamentos").
-   O programa do computador busca, confere com as regras de lá e grava no banco oficial. */
+   O celular ESCREVE na caixa de entrada (tabela "lancamentos").
+   Desde 20/12/2026 o próprio banco online confere com as mesmas regras do programa
+   e grava na hora (o programa do computador usa o mesmo banco). */
 'use strict';
 
 var SUPABASE_URL = 'https://ikctmapqmjfcmxmllvnz.supabase.co';
@@ -245,7 +246,7 @@ function ultimaConhecida(m) {
 function maquinasDaFazenda(fid, paraLeitura) {
   var semana = segundaISO();
   var lista = D().maquinas.filter(function (m) { return m.fazenda_atual_id === fid; });
-  // máquinas que o gerente já disse que chegaram (ainda não passaram pelo computador)
+  // máquinas que o gerente já disse que chegaram (ainda não gravadas)
   lancsVivos().forEach(function (l) {
     if (l.fazenda_id === fid && ['pendente', 'fila'].indexOf(l.status) >= 0) {
       var m = maquina(l.frota_id);
@@ -375,12 +376,12 @@ function telaInicio() {
         '<span style="font-size:14px;color:#1E5631;line-height:1.5">Por enquanto é só uma coisa: <b>toda semana, lance o horímetro de todas as máquinas</b> da fazenda em <b>Leituras</b>. ' +
         'Fez alguma manutenção? Lance em <b>Manutenção</b>. Os avisos de manutenção vencida vão aparecer aqui quando o Gean liberar.</span></section>') +
     avisoSemDados() +
-    '<div class="rodape-info">' + ICON.check + (ultimoRecebido ? 'Último lançamento recebido pelo escritório: ' + quando(ultimoRecebido) : 'Escritório atualizado: ' + (D().sinc ? quando(D().sinc.ultima_do_computador) : '—')) + '</div>' +
+    '<div class="rodape-info">' + ICON.check + (ultimoRecebido ? 'Último lançamento gravado: ' + quando(ultimoRecebido) : 'Sistema atualizado: ' + (D().sinc ? quando(D().sinc.ultima_do_computador) : '—')) + '</div>' +
     '</main>';
 }
 function avisoSemDados() {
   if (!S.dados) return '<div class="alerta-box">Sem dados ainda. Abra com internet uma vez para carregar as máquinas.</div>';
-  if (!D().maquinas.length) return '<div class="alerta-box">A lista de máquinas ainda não veio do computador do escritório. Peça ao Gean para clicar em <b>Sincronizar celular</b> no programa.</div>';
+  if (!D().maquinas.length) return '<div class="alerta-box">A lista de máquinas não carregou. Confira a internet e toque em <b>Atualizar</b>.</div>';
   return '';
 }
 
@@ -393,7 +394,7 @@ function telaGean() {
   var feed = lancsVivos().filter(function (l) { return f == null || l.fazenda_id === f; }).slice(0, 15);
   var sinc = D().sinc && D().sinc.ultima_do_computador;
   return '<header class="topo"><div class="topo-linha"><span class="marca">' + LOGO + 'Baú Agrícola</span>' + topoDireita() + '</div>' +
-    '<div><div class="ola">' + saudacao() + ', ' + esc(S.perfil.nome) + '</div><div class="sub">' + (f == null ? 'Todas as fazendas' : esc(nomeFaz(f))) + ' · computador sincronizado ' + (sinc ? quando(sinc).toLowerCase() : 'nunca') + '</div></div>' +
+    '<div><div class="ola">' + saudacao() + ', ' + esc(S.perfil.nome) + '</div><div class="sub">' + (f == null ? 'Todas as fazendas' : esc(nomeFaz(f))) + ' · sistema atualizado ' + (sinc ? quando(sinc).toLowerCase() : '—') + '</div></div>' +
     '<div class="chips-faz" role="tablist">' + chips + '</div></header>' +
     '<main><div class="grade2">' +
     '<button class="atalho verde" data-a="nova-man">' + ICON.chave + 'Lançar manutenção</button>' +
@@ -566,7 +567,7 @@ function salvarManutencao() {
   F.salvando = true; render();
   lancar([linha]).then(function (r) {
     S.man = null;
-    aviso(r.enviado ? (linha.corrige_id ? 'Correção enviada ✓' : 'Manutenção enviada ao escritório ✓') : 'Sem internet: guardado no celular. Envia sozinho quando voltar o sinal.', 4500);
+    aviso(r.enviado ? (linha.corrige_id ? 'Correção enviada ✓' : 'Manutenção enviada ✓') : 'Sem internet: guardado no celular. Envia sozinho quando voltar o sinal.', 4500);
     ir(linha.corrige_id ? 'enviados' : 'inicio');
   }).catch(function (e) { F.salvando = false; render(); var b = document.getElementById('man-erro'); if (b) b.innerHTML = '<div class="erro-box">Não deu certo: ' + esc(e.message) + '</div>'; });
 }
@@ -654,7 +655,7 @@ function telaMais() {
   if (!soEstoque()) {
     opcoes += item('ver-maquinas', '', pequeno(ICON.trator), 'Máquinas e histórico', 'Lista das máquinas, manutenções e leituras de cada uma');
     opcoes += item('aba', ' data-t="enviados"', pequeno(ICON.lista), admin() ? 'Lançamentos dos gerentes' : 'Meus lançamentos',
-      pend ? '<b style="color:#A6450B">' + pend + ' guardado(s) no celular, falta enviar</b>' : 'O que foi enviado e se o escritório já recebeu',
+      pend ? '<b style="color:#A6450B">' + pend + ' guardado(s) no celular, falta enviar</b>' : 'O que foi enviado e se já foi gravado',
       pend ? '<span class="badge" style="position:static;margin:0">' + pend + '</span>' : '');
   }
   if (!DENTRO_DO_APK) {
@@ -714,7 +715,7 @@ function telaHistorico() {
   if (!m) return barra('Máquina', '') + '<main><div class="vazio">Máquina não encontrada.</div></main>';
   var h = HIST[id] || {}; if (!h.em && !h.carregando) { carregarHistorico(id); h = HIST[id]; }
   var filtro = S.filtroHist || 'tudo';
-  // o que o celular mandou e o escritório ainda não puxou
+  // o que o celular mandou e ainda não foi gravado
   var pend = lancsVivos().filter(function (l) { return l.frota_id === id && (l.status === 'pendente' || l.status === 'fila'); }).map(function (l) {
     return { id: 'p' + l.id, tipo: l.tipo, data: l.data, leitura: l.leitura, unidade: l.unidade, proxima_manutencao: l.proxima_manutencao,
       servicos: l.servicos || [], insumos: l.insumos || [], observacao: l.observacao, pendente: true, quem: l.criado_por_nome, correcao: !!l.corrige_id };
@@ -742,7 +743,7 @@ function telaHistorico() {
     return '<button class="chip' + (filtro === c[0] ? ' on' : '') + '" data-a="filtro-hist" data-f="' + c[0] + '">' + c[1] + '</button>';
   }).join('') + '</div>';
   var itens = lista.slice(0, mostrar).map(itemHistorico).join('');
-  var vazio = h.carregando && !h.linhas ? 'Carregando o histórico…' : (h.linhas || pend.length ? 'Nada aqui.' : 'Ainda sem histórico no celular. Peça ao Gean para sincronizar o computador.');
+  var vazio = h.carregando && !h.linhas ? 'Carregando o histórico…' : (h.linhas || pend.length ? 'Nada aqui.' : 'Ainda sem histórico desta máquina.');
   return barra(m.patrimonio + ' · ' + nomeMaq(m), nomeFaz(m.fazenda_atual_id) || 'sem fazenda') + '<main>' + resumo +
     '<button class="btn" data-a="man-maq" data-id="' + id + '">Lançar manutenção desta máquina</button>' +
     (h.erro ? '<div class="alerta-box">' + esc(h.erro) + '</div>' : '') + chips +
@@ -754,7 +755,7 @@ function itemHistorico(x) {
   var cab = '<span class="t2"><b style="color:#1F2933">' + dataBR(x.data) + '/' + String(x.data).slice(0, 4) + '</b>' +
     (x.leitura != null ? ' · ' + fmt(x.leitura) + ' ' + esc(x.unidade || '') : '') +
     (x.dif != null && x.dif > 0 && x.tipo === 'leitura' ? ' <span style="color:#1E6B3A">(+' + fmt(x.dif) + ')</span>' : '') + '</span>';
-  var tags = (x.pendente ? '<span class="st st-' + (x.id.indexOf('p') === 0 && x.correcao ? 'pendente' : 'pendente') + '">' + (x.correcao ? 'Correção · ' : '') + 'aguardando escritório</span>' : '') +
+  var tags = (x.pendente ? '<span class="st st-' + (x.id.indexOf('p') === 0 && x.correcao ? 'pendente' : 'pendente') + '">' + (x.correcao ? 'Correção · ' : '') + 'aguardando gravação</span>' : '') +
     (quem ? '<span class="st" style="background:#EAF0FB;color:#1F3A73">celular · ' + esc(quem) + '</span>' : '');
   if (x.tipo === 'manutencao') {
     return '<div class="linha" style="align-items:flex-start"><span class="ini" style="background:#E8F3EC;color:#1E6B3A">' + ICON.chave.replace(/width="26" height="26"/, 'width="18" height="18"') + '</span><span class="meio">' + cab +
@@ -770,7 +771,7 @@ function itemHistorico(x) {
 }
 
 /* ---------- enviados (histórico + correções) ---------- */
-var ROTULO = { fila: 'No celular, falta enviar', pendente: 'Enviado · aguardando escritório', importado: 'Recebido pelo escritório ✓', rejeitado: 'Não entrou', substituido: 'Corrigido depois' };
+var ROTULO = { fila: 'No celular, falta enviar', pendente: 'Enviado · aguardando gravação', importado: 'Gravado ✓', rejeitado: 'Não entrou', substituido: 'Corrigido depois' };
 function descLanc(l) {
   var m = maquina(l.frota_id), pat = m ? m.patrimonio : ('máquina ' + l.frota_id), un = l.unidade || '';
   if (l.tipo === 'leitura') return 'leitura da ' + esc(pat) + ': <b>' + fmt(l.leitura) + ' ' + un + '</b>';

@@ -777,6 +777,7 @@ function telaMais() {
   var pequeno = function (svg) { return svg.replace(/width="2\d" height="2\d"/, 'width="18" height="18"'); };
   var opcoes = '';
   if (!soEstoque()) {
+    opcoes += item('ver-novidades', '', '✨', 'Novidades do app', 'O que mudou na última atualização');
     opcoes += item('aba', ' data-t="compras"', pequeno(ICON.carrinho), 'Solicitações de compra', admin() ? 'Pedidos de compra dos gerentes, com o PDF' : 'Pedir compra e ver os pedidos já feitos');
     opcoes += item('ver-maquinas', '', pequeno(ICON.trator), 'Máquinas e histórico', 'Lista das máquinas, manutenções e leituras de cada uma');
     opcoes += item('aba', ' data-t="enviados"', pequeno(ICON.lista), admin() ? 'Lançamentos dos gerentes' : 'Meus lançamentos',
@@ -1317,6 +1318,11 @@ var A = {
     else { S.man.fazenda_id = null; S.man.frota_id = null; S.man.insumos = []; }
     render(); window.scrollTo(0, 0);
   },
+  'nov-ok': function () { marcarNovidadesVistas(); var d = document.getElementById('novidades'); if (d) d.remove(); },
+  'ver-novidades': function () {
+    var com = NOVIDADES.filter(function (n) { return n.tipo !== 'correcao' && novItens(n).length; });
+    if (com.length) mostrarNovidades([com[com.length - 1]], true); else aviso('Nenhuma novidade por enquanto.');
+  },
   'nova-compra': function () { novaCompra(); ir('compra'); },
   'compra-faz': function (el) { S.compra.fazenda_id = Number(el.dataset.id); render(); },
   'compra-item-novo': function () { S.compra.itens.push({ quantidade: '', unidade: 'un', produto: '' }); render(); var q = document.querySelectorAll('[data-f="produto"]'); if (q.length) q[q.length - 1].focus(); },
@@ -1435,7 +1441,7 @@ document.addEventListener('submit', function (ev) {
   if (!u.trim() || !s) { err.textContent = 'Preencha usuário e senha.'; return; }
   b.disabled = true; b.textContent = 'Entrando…'; err.textContent = '';
   try { localStorage.setItem('bau_manter', document.getElementById('manter').checked ? '1' : '0'); } catch (e2) {}
-  entrar(u, s).then(function () { S.fazSel = null; location.hash = 'inicio'; render(); return sincronizarTudo(); })
+  entrar(u, s).then(function () { S.fazSel = null; location.hash = 'inicio'; render(); setTimeout(verificarNovidades, 600); return sincronizarTudo(); })
     .catch(function (e) {
       b.disabled = false; b.textContent = 'Entrar';
       err.textContent = e.semInternet ? 'Sem internet. Para entrar a primeira vez precisa de sinal.' : (/invalid|credentials|400/i.test(e.message + e.status) ? 'Usuário ou senha errados.' : e.message);
@@ -1484,7 +1490,63 @@ function verificarApkNovo() {
 }
 document.addEventListener('visibilitychange', function () { if (!document.hidden) verificarApkNovo(); });
 
+
+/* ---------------- avisos de novidades ----------------
+   A CADA mudança publicada, acrescente uma entrada no FIM da lista, com o número seguinte (v).
+   tipo 'melhoria' (descreve o que mudou) ou 'correcao' (só "Correções de erros").
+   'para' (opcional) limita quem vê: ['admin'], ['gerente'], ['estoque'] ou combinações. */
+var NOVIDADES = [
+  { v: 1, data: '2026-12-26', tipo: 'melhoria', itens: [
+    { icone: '🔧', titulo: 'Lista de manutenções', texto: 'A aba Manutenção agora mostra tudo o que já foi lançado na fazenda. O botão “+ Lançar manutenção” fica no topo.', para: ['gerente'] },
+    { icone: '🔧', titulo: 'Manutenções na aba Manutenção', texto: 'O histórico de manutenções de todas as fazendas, com as fotos, agora fica direto na aba Manutenção.', para: ['admin'] },
+    { icone: '📷', titulo: 'Fotos na manutenção', texto: 'Agora dá para anexar até 6 fotos em cada manutenção, pela câmera ou pela galeria.', para: ['admin', 'gerente'] },
+    { icone: '🛒', titulo: 'Solicitação de compra', texto: 'Peça compras pelo app e envie o PDF pronto pelo WhatsApp.', para: ['gerente'] },
+    { icone: '🛒', titulo: 'Solicitações de compra', texto: 'Os pedidos dos gerentes ficam em Mais → Solicitações de compra, com o PDF; dá para marcar como comprada.', para: ['admin'] },
+    { icone: '✳️', titulo: 'Campos obrigatórios', texto: 'Os campos com * precisam ser preenchidos para salvar a manutenção.', para: ['admin', 'gerente'] }
+  ] }
+];
+var NOV_ULTIMA = NOVIDADES[NOVIDADES.length - 1].v;
+var NOV_JA_LOGADO = !!(S.sessao && S.perfil);   // quem já usava o app antes desta atualização vê as novidades
+function novItens(n) {
+  var papel = S.perfil && S.perfil.papel;
+  return (n.itens || []).filter(function (i) { return !i.para || i.para.indexOf(papel) >= 0; });
+}
+function novidadesPendentes() {
+  var visto = Number(localStorage.getItem('bau_nov_visto'));
+  if (!localStorage.getItem('bau_nov_visto')) visto = NOV_JA_LOGADO ? 0 : NOV_ULTIMA;   // instalou agora: começa sem aviso
+  return NOVIDADES.filter(function (n) { return n.v > visto && (n.tipo === 'correcao' || novItens(n).length); });
+}
+function marcarNovidadesVistas() { try { localStorage.setItem('bau_nov_visto', String(NOV_ULTIMA)); } catch (e) {} }
+function mostrarNovidades(lista, rever) {
+  if (!lista.length) return;
+  var melhorias = lista.filter(function (n) { return n.tipo !== 'correcao'; });
+  var ultima = lista[lista.length - 1].data.split('-').reverse().join('/');
+  var html;
+  if (melhorias.length) {
+    var itens = [];
+    melhorias.forEach(function (n) { itens = itens.concat(novItens(n)); });
+    if (melhorias.length < lista.length && !rever) itens.push({ icone: '🛠️', titulo: 'Correções de erros', texto: 'E também corrigimos alguns problemas para o app funcionar melhor.' });
+    html = '<div class="nov-cab"><div class="nov-icone" style="background:#E8F3EC">✨</div><h2>' + (rever ? 'Últimas novidades' : 'Novidades no app') + '</h2><span>Atualizado em ' + ultima + '</span></div>' +
+      '<ul class="nov-lista">' + itens.map(function (i) {
+        return '<li><span class="nov-ponto">' + i.icone + '</span><div><b>' + esc(i.titulo) + '</b><small>' + esc(i.texto) + '</small></div></li>';
+      }).join('') + '</ul><div class="nov-rod"><button data-a="nov-ok">Entendi</button></div>';
+  } else {
+    html = '<div class="nov-cab"><div class="nov-icone" style="background:#EAF0FB">🛠️</div><h2>Correções de erros</h2><span>Atualizado em ' + ultima + '</span></div>' +
+      '<p class="nov-txt">Corrigimos alguns problemas para o app funcionar melhor.</p><div class="nov-rod"><button data-a="nov-ok">Ok</button></div>';
+  }
+  var velho = document.getElementById('novidades'); if (velho) velho.remove();
+  var d = document.createElement('div'); d.id = 'novidades'; d.className = 'nov-fundo';
+  d.innerHTML = '<div class="nov" role="dialog" aria-label="Novidades do app">' + html + '</div>';
+  document.body.appendChild(d);
+}
+function verificarNovidades() {
+  if (!S.sessao || !S.perfil) return;
+  var lista = novidadesPendentes();
+  if (lista.length) mostrarNovidades(lista); else marcarNovidadesVistas();
+}
+
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
 render();
 sincronizarTudo(true);
 verificarApkNovo();
+setTimeout(verificarNovidades, 600);

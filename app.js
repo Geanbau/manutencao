@@ -59,6 +59,7 @@ function aviso(txt, ms) {
   clearTimeout(timerAviso); timerAviso = setTimeout(function () { el.hidden = true; }, ms || 3500);
 }
 var ICON = {
+  carrinho: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.4 11.2a2 2 0 0 0 2 1.6h8.4a2 2 0 0 0 2-1.5L22 7H6"/></svg>',
   zap: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm5.3 14.2c-.2.6-1.3 1.2-1.8 1.2-.5.1-1 .2-3.3-.7-2.8-1.1-4.5-3.9-4.7-4.1-.1-.2-1.1-1.5-1.1-2.8s.7-2 1-2.3c.2-.3.5-.3.7-.3h.5c.2 0 .4 0 .6.5l.8 2c.1.2.1.4 0 .5l-.4.6-.3.4c-.1.1-.3.3-.1.6.2.3.8 1.3 1.7 2.1 1.2 1 2.1 1.3 2.4 1.5.3.1.5.1.6-.1l.8-1c.2-.3.4-.2.6-.1l1.9.9c.3.1.5.2.5.3.1.1.1.7-.1 1.3z"/></svg>',
   mais: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>',
   sair: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>',
@@ -385,6 +386,9 @@ function render() {
   else if (t === 'maquinas') html = telaMaquinas();
   else if (t === 'maquina') html = telaHistorico();
   else if (t === 'manutencoes' && admin()) html = telaManutencoesGean();
+  else if (t === 'compras') html = telaCompras();
+  else if (t === 'compra') html = telaCompraNova();
+  else if (t === 'compra-ver') html = telaCompraVer();
   else if (t === 'enviados') html = telaEnviados();
   else if (t.indexOf('escolher-') === 0) html = telaEscolherFazenda(t.slice(9));
   else html = admin() ? telaGean() : telaInicio();
@@ -414,7 +418,7 @@ function menu(t) {
   abas.push(['mais', 'Mais', ICON.mais]);
   var pend = S.fila.length;
   return '<nav class="menu"><div class="menu-in">' + abas.map(function (a) {
-    var on = t === a[0] || t === 'escolher-' + a[0] || (a[0] === 'mais' && ['maquinas', 'maquina', 'enviados', 'manutencoes'].indexOf(t) >= 0);
+    var on = t === a[0] || t === 'escolher-' + a[0] || (a[0] === 'mais' && ['maquinas', 'maquina', 'enviados', 'manutencoes', 'compras', 'compra', 'compra-ver'].indexOf(t) >= 0);
     return '<button class="aba' + (on ? ' on' : '') + '" data-a="aba" data-t="' + a[0] + '">' + a[2] +
       (a[0] === 'mais' && pend ? '<span class="badge">' + pend + '</span>' : '') + a[1] + '</button>';
   }).join('') + '</div></nav>';
@@ -445,6 +449,7 @@ function telaInicio() {
     '<main><div class="grade2">' +
     '<button class="atalho verde" data-a="nova-man">' + ICON.chave + 'Lançar manutenção</button>' +
     '<button class="atalho" data-a="aba" data-t="leituras">' + ICON.relogio + 'Leituras da semana</button></div>' +
+    '<button class="btn2 btn-compra" data-a="nova-compra">' + ICON.carrinho + 'Solicitação de compra</button>' +
     '<div class="cartao pad" style="flex-direction:row;align-items:center;gap:12px"><div style="flex:1;display:flex;flex-direction:column;gap:6px">' +
     '<span style="font-size:13px;color:#3E4A59"><b>Leituras desta semana:</b> ' + p.feitas + ' de ' + p.total + '</span>' +
     '<div class="progresso"><div style="width:' + pct + '%"></div></div></div>' +
@@ -479,6 +484,7 @@ function telaGean() {
     '<main><div class="grade2">' +
     '<button class="atalho verde" data-a="nova-man">' + ICON.chave + 'Lançar manutenção</button>' +
     '<button class="atalho" data-a="aba" data-t="leituras">' + ICON.relogio + 'Lançar leituras</button></div>' +
+    '<button class="btn2 btn-compra" data-a="nova-compra">' + ICON.carrinho + 'Solicitação de compra</button>' +
     '<section class="cartao pad"><h2 style="font-size:15px">Leituras desta semana</h2>' +
     (gerentes.length ? gerentes.map(function (g) {
       var p = progressoSemana(g.fazenda_id), ok = p.total && p.feitas >= p.total;
@@ -772,6 +778,7 @@ function telaMais() {
   var opcoes = '';
   if (!soEstoque()) {
     if (admin()) opcoes += item('aba', ' data-t="manutencoes"', pequeno(ICON.chave), 'Histórico de manutenções', 'Tudo o que foi feito nas fazendas, com as fotos dos gerentes');
+    opcoes += item('aba', ' data-t="compras"', pequeno(ICON.carrinho), 'Solicitações de compra', admin() ? 'Pedidos de compra dos gerentes, com o PDF' : 'Pedir compra e ver os pedidos já feitos');
     opcoes += item('ver-maquinas', '', pequeno(ICON.trator), 'Máquinas e histórico', 'Lista das máquinas, manutenções e leituras de cada uma');
     opcoes += item('aba', ' data-t="enviados"', pequeno(ICON.lista), admin() ? 'Lançamentos dos gerentes' : 'Meus lançamentos',
       pend ? '<b style="color:#A6450B">' + pend + ' guardado(s) no celular, falta enviar</b>' : 'O que foi enviado e se já foi gravado',
@@ -852,6 +859,198 @@ function telaManutencoesGean() {
     (HM.erro ? '<div class="alerta-box">' + esc(HM.erro) + '</div>' : '') +
     '<section class="cartao">' + (cards || '<div class="vazio">' + vazio + '</div>') + '</section>' +
     (lista.length > mostrar ? '<button class="btn2" data-a="hm-mais">Mostrar mais ' + (lista.length - mostrar) + '</button>' : '') + '</main>';
+}
+
+/* ---------- solicitação de compra ---------- */
+var UNIDADES = ['un', 'L', 'kg', 'g', 'm', 'cx', 'pç', 'par', 'jogo', 'galão', 'tambor', 'balde', 'saco', 'rolo'];
+var COMPRAS = { lista: null, em: 0, carregando: false, erro: null };
+function carregarCompras(forcar) {
+  if (COMPRAS.carregando || (!forcar && COMPRAS.em && Date.now() - COMPRAS.em < 30000)) return;
+  COMPRAS.carregando = true; COMPRAS.erro = null;
+  api('GET', '/rest/v1/solicitacoes_compra?select=*&order=criado_em.desc&limit=150')
+    .then(function (r) { COMPRAS.lista = r; COMPRAS.em = Date.now(); grava('compras', r); })
+    .catch(function (e) { COMPRAS.erro = e.semInternet ? 'Sem internet: mostrando o que ficou guardado.' : e.message; if (!COMPRAS.lista) COMPRAS.lista = ler('compras') || []; })
+    .then(function () { COMPRAS.carregando = false; if (['compras', 'compra-ver'].indexOf(tela()) >= 0) render(); });
+}
+function novaCompra() {
+  S.compra = { fazenda_id: admin() ? (S.fazSel || null) : S.perfil.fazenda_id, data: hojeISO(), itens: [{ quantidade: '', unidade: 'un', produto: '' }], obs: '', salvando: false };
+}
+function sugestoesProdutos() {
+  var nomes = {};
+  D().estoque.forEach(function (e) { if (e.descricao) nomes[e.descricao] = 1; });
+  ((S.estdef && (S.estdef.items || (S.estdef.atual && S.estdef.atual.items))) || []).forEach(function (i) { if (i.n) nomes[i.n] = 1; });
+  return Object.keys(nomes).sort();
+}
+var ST_COMPRA = { enviada: ['Enviada', 'st-pendente'], comprada: ['Comprada ✓', 'st-importado'], cancelada: ['Cancelada', 'st-substituido'] };
+function numCompra(c) { return 'Nº ' + String(c.numero).padStart(4, '0'); }
+function telaCompras() {
+  if (!COMPRAS.em && !COMPRAS.carregando) carregarCompras();
+  var lista = COMPRAS.lista || [];
+  return barra('Solicitações de compra', admin() ? 'todas as fazendas' : nomeFaz(S.perfil.fazenda_id)) + '<main>' +
+    '<button class="btn" data-a="nova-compra">+ Nova solicitação de compra</button>' +
+    (COMPRAS.erro ? '<div class="alerta-box">' + esc(COMPRAS.erro) + '</div>' : '') +
+    '<section class="cartao">' + (lista.length ? lista.map(function (c) {
+      var st = ST_COMPRA[c.status] || [c.status, ''];
+      var prods = (c.itens || []).slice(0, 3).map(function (i) { return i.produto; }).join(', ') + ((c.itens || []).length > 3 ? '…' : '');
+      return '<button class="linha" data-a="ver-compra" data-id="' + c.id + '"><span class="meio">' +
+        '<span class="t1">' + numCompra(c) + ' · ' + esc(curtoFaz(c.fazenda_id)) + '</span>' +
+        '<span class="t2">' + dataBR(c.data) + '/' + String(c.data).slice(0, 4) + ' · ' + esc(c.criado_por_nome || '') + ' · ' + (c.itens || []).length + ((c.itens || []).length === 1 ? ' item' : ' itens') + '</span>' +
+        '<span class="t2">' + esc(prods) + '</span></span><span class="st ' + st[1] + '">' + st[0] + '</span>' + ICON.seta + '</button>';
+    }).join('') : '<div class="vazio">' + (COMPRAS.carregando ? 'Carregando…' : 'Nenhuma solicitação ainda.') + '</div>') + '</section></main>';
+}
+function telaCompraNova() {
+  if (!S.compra) novaCompra();
+  var C = S.compra, sug = sugestoesProdutos();
+  var escolheFaz = admin() ? '<div class="campo"><span class="lbl">Fazenda' + obrig() + '</span><div class="chips">' + fazendasDoApp().map(function (z) {
+    return '<button class="chip' + (C.fazenda_id === z.id ? ' on' : '') + '" data-a="compra-faz" data-id="' + z.id + '">' + esc(curtoFaz(z.id)) + '</button>';
+  }).join('') + '</div></div>' : '';
+  var itens = C.itens.map(function (it, k) {
+    return '<div class="item-compra"><div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:13px;color:#3E4A59">Item ' + (k + 1) + '</b>' +
+      (C.itens.length > 1 ? '<button class="btn-mini" style="background:none;color:#A61B1B" data-a="compra-tirar" data-k="' + k + '">Tirar</button>' : '') + '</div>' +
+      '<label class="lbl">Produto' + obrig() + '</label><input class="inp" list="sug-produtos" data-in="compra-item" data-k="' + k + '" data-f="produto" value="' + esc(it.produto) + '" placeholder="Ex.: filtro de óleo RE504836">' +
+      '<div class="grade2"><div class="campo"><label class="lbl">Quantidade' + obrig() + '</label><input class="inp" inputmode="decimal" data-in="compra-item" data-k="' + k + '" data-f="quantidade" value="' + esc(it.quantidade) + '" placeholder="Ex.: 2"></div>' +
+      '<div class="campo"><label class="lbl">Unidade</label><select class="inp" data-in="compra-item" data-k="' + k + '" data-f="unidade">' +
+      UNIDADES.map(function (u) { return '<option' + (it.unidade === u ? ' selected' : '') + '>' + u + '</option>'; }).join('') + '</select></div></div></div>';
+  }).join('');
+  return barra('Solicitação de compra', C.fazenda_id ? nomeFaz(C.fazenda_id) : 'escolha a fazenda') + '<main>' + escolheFaz +
+    '<div class="campo"><label class="lbl" for="compra-data">Data' + obrig() + '</label><input class="inp" type="date" id="compra-data" data-in="compra" data-f="data" value="' + esc(C.data) + '"></div>' +
+    '<section class="cartao pad"><h2 style="font-size:15px">O que precisa comprar</h2>' + itens +
+    '<button class="add" data-a="compra-item-novo">+ Adicionar outro item</button></section>' +
+    '<div class="campo"><label class="lbl" for="compra-obs">Observações (opcional)</label><textarea class="inp" id="compra-obs" rows="3" data-in="compra" data-f="obs" placeholder="Ex.: urgente, máquina parada; comprar na loja X">' + esc(C.obs) + '</textarea></div>' +
+    '<datalist id="sug-produtos">' + sug.map(function (n) { return '<option value="' + esc(n) + '">'; }).join('') + '</datalist>' +
+    '<p class="peq" style="margin:0"><span class="obrig">*</span> campos obrigatórios</p><div id="compra-erro"></div>' +
+    '<button class="btn" data-a="salvar-compra"' + (C.salvando ? ' disabled' : '') + '>' + (C.salvando ? 'Salvando…' : 'Salvar e gerar PDF') + '</button></main>';
+}
+function salvarCompra() {
+  var C = S.compra, erros = [];
+  if (!C.fazenda_id) erros.push('Escolha a fazenda.');
+  if (!C.data) erros.push('Informe a data.');
+  var itens = [];
+  C.itens.forEach(function (it, k) {
+    var vazio = !String(it.produto).trim() && !String(it.quantidade).trim();
+    if (vazio && C.itens.length > 1) return;          // linha em branco é ignorada
+    var q = numero(it.quantidade);
+    if (!String(it.produto).trim()) erros.push('Item ' + (k + 1) + ': escreva o produto.');
+    if (q == null || isNaN(q) || q <= 0) erros.push('Item ' + (k + 1) + ': informe a quantidade.');
+    itens.push({ quantidade: q, unidade: it.unidade || 'un', produto: String(it.produto).trim() });
+  });
+  var box = document.getElementById('compra-erro');
+  if (erros.length) { box.innerHTML = '<div class="erro-box">' + erros.map(esc).join('<br>') + '</div>'; box.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+  C.salvando = true; render();
+  api('POST', '/rest/v1/solicitacoes_compra', { fazenda_id: C.fazenda_id, data: C.data, itens: itens, observacao: C.obs.trim() || null }, 'return=representation')
+    .then(function (r) {
+      var nova = r[0]; S.compra = null;
+      COMPRAS.lista = [nova].concat(COMPRAS.lista || []); COMPRAS.em = 0;
+      location.hash = 'compra-ver?id=' + nova.id + '&nova=1';
+    })
+    .catch(function (e) {
+      C.salvando = false; render();
+      var b = document.getElementById('compra-erro');
+      if (b) b.innerHTML = '<div class="erro-box">' + (e.semInternet ? 'Sem internet agora. A solicitação continua aqui na tela; tente de novo quando tiver sinal.' : 'Não deu certo: ' + esc(e.message)) + '</div>';
+    });
+}
+function compraAtual() { var id = paramHash('id'); return (COMPRAS.lista || []).filter(function (c) { return c.id === id; })[0]; }
+function telaCompraVer() {
+  var c = compraAtual();
+  if (!c) { if (!COMPRAS.carregando) carregarCompras(true); return barra('Solicitação de compra', '') + '<main><div class="vazio">' + (COMPRAS.carregando ? 'Carregando…' : 'Solicitação não encontrada.') + '</div></main>'; }
+  var st = ST_COMPRA[c.status] || [c.status, ''], nova = paramHash('nova');
+  return barra('Solicitação ' + numCompra(c), curtoFaz(c.fazenda_id)) + '<main>' +
+    (nova ? '<div class="dica"><b>Solicitação salva ✓</b> Agora é só enviar o PDF pelo WhatsApp.</div>' : '') +
+    '<section class="cartao pad">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center"><span class="t1">' + numCompra(c) + '</span><span class="st ' + st[1] + '">' + st[0] + '</span></div>' +
+    '<span class="t2">' + esc(nomeFaz(c.fazenda_id)) + ' · ' + dataBR(c.data) + '/' + String(c.data).slice(0, 4) + ' · pedido por ' + esc(c.criado_por_nome || '') + '</span>' +
+    '<table class="tab-compra"><thead><tr><th>Quant.</th><th>Un.</th><th>Produto</th></tr></thead><tbody>' + (c.itens || []).map(function (i) {
+      return '<tr><td>' + fmt(i.quantidade) + '</td><td>' + esc(i.unidade) + '</td><td>' + esc(i.produto) + '</td></tr>';
+    }).join('') + '</tbody></table>' +
+    (c.observacao ? '<span class="t2"><b>Observações:</b> ' + esc(c.observacao) + '</span>' : '') + '</section>' +
+    '<button class="btn" data-a="compra-pdf" data-id="' + c.id + '">' + ICON.zap.replace('width="15" height="15"', 'width="18" height="18"') + ' Enviar PDF (WhatsApp)</button>' +
+    '<button class="btn2" data-a="compra-texto" data-id="' + c.id + '">Enviar como texto no WhatsApp</button>' +
+    (admin() ? '<div class="grade2">' +
+      (c.status !== 'comprada' ? '<button class="btn2" data-a="compra-status" data-st="comprada" data-id="' + c.id + '">✓ Marcar comprada</button>' : '<button class="btn2" data-a="compra-status" data-st="enviada" data-id="' + c.id + '">Voltar para aberta</button>') +
+      (c.status !== 'cancelada' ? '<button class="btn2" style="color:#A61B1B" data-a="compra-status" data-st="cancelada" data-id="' + c.id + '">Cancelar</button>' : '') + '</div>' : '') +
+    '</main>';
+}
+function textoCompra(c) {
+  return '*Solicitação de compra ' + numCompra(c) + '*\n' + nomeFaz(c.fazenda_id) + ' · ' + dataBR(c.data) + '/' + String(c.data).slice(0, 4) + ' · ' + (c.criado_por_nome || '') + '\n\n' +
+    (c.itens || []).map(function (i) { return '• ' + fmt(i.quantidade) + ' ' + i.unidade + ' — ' + i.produto; }).join('\n') +
+    (c.observacao ? '\n\nObs.: ' + c.observacao : '');
+}
+// ---- PDF (carrega o gerador só quando precisa)
+var PDFLIB = null;
+function carregarScript(src) {
+  return new Promise(function (ok, erro) { var t = document.createElement('script'); t.src = src; t.onload = ok; t.onerror = function () { erro(new Error('Não consegui carregar o gerador de PDF (precisa de internet na primeira vez).')); }; document.head.appendChild(t); });
+}
+function prepararPdf() {
+  if (PDFLIB) return PDFLIB;
+  PDFLIB = carregarScript('lib/jspdf.umd.min.js?v=1').then(function () { return carregarScript('lib/jspdf.plugin.autotable.min.js?v=1'); })
+    .then(function () {
+      return fetch('logo-marca.png').then(function (r) { return r.blob(); }).then(function (b) {
+        return new Promise(function (ok) { var fr = new FileReader(); fr.onload = function () { ok(fr.result); }; fr.onerror = function () { ok(null); }; fr.readAsDataURL(b); });
+      }).catch(function () { return null; });
+    })
+    .catch(function (e) { PDFLIB = null; throw e; });
+  return PDFLIB;
+}
+function gerarPdfCompra(c) {
+  return prepararPdf().then(function (logo) {
+    var doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' }), L = 15, W = 210 - 2 * L, y = 15;
+    var verde = [30, 107, 58], azul = [22, 35, 74];
+    if (logo) doc.addImage(logo, 'PNG', L, y - 2, 16, 16);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.setTextColor.apply(doc, azul); doc.text('Baú Agrícola', L + 20, y + 5);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(91, 102, 117); doc.text('Solicitação de compra', L + 20, y + 11);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(14); doc.setTextColor.apply(doc, verde); doc.text(numCompra(c), L + W, y + 5, { align: 'right' });
+    y += 20; doc.setDrawColor(213, 218, 225); doc.line(L, y, L + W, y); y += 7;
+    var info = [['Fazenda', nomeFaz(c.fazenda_id)], ['Data', dataBR(c.data) + '/' + String(c.data).slice(0, 4)], ['Solicitante', c.criado_por_nome || '—']];
+    doc.setFontSize(10);
+    info.forEach(function (par, k) {
+      var x = L + k * (W / 3);
+      doc.setFont('helvetica', 'normal'); doc.setTextColor(91, 102, 117); doc.text(par[0].toUpperCase(), x, y);
+      doc.setFont('helvetica', 'bold'); doc.setTextColor(31, 41, 51); doc.text(doc.splitTextToSize(String(par[1]), W / 3 - 4), x, y + 5.5);
+    });
+    y += 14;
+    doc.autoTable({
+      startY: y, margin: { left: L, right: L },
+      head: [['Item', 'Quant.', 'Unidade', 'Produto']],
+      body: (c.itens || []).map(function (i, k) { return [String(k + 1), fmt(i.quantidade), i.unidade, i.produto]; }),
+      styles: { font: 'helvetica', fontSize: 10, cellPadding: 2.6, textColor: [31, 41, 51], lineColor: [227, 231, 236], lineWidth: 0.2 },
+      headStyles: { fillColor: azul, textColor: 255, fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [243, 245, 247] },
+      columnStyles: { 0: { cellWidth: 14, halign: 'center' }, 1: { cellWidth: 22, halign: 'right' }, 2: { cellWidth: 24 } }
+    });
+    y = doc.lastAutoTable.finalY + 8;
+    if (c.observacao) {
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(31, 41, 51); doc.text('Observações', L, y); y += 5;
+      doc.setFont('helvetica', 'normal'); var linhas = doc.splitTextToSize(c.observacao, W); doc.text(linhas, L, y); y += linhas.length * 5 + 4;
+    }
+    y = Math.max(y + 18, 250);
+    if (y > 280) { doc.addPage(); y = 40; }
+    doc.setDrawColor(150, 150, 150); doc.line(L, y, L + 75, y); doc.line(L + W - 75, y, L + W, y);
+    doc.setFontSize(9); doc.setTextColor(91, 102, 117); doc.setFont('helvetica', 'normal');
+    doc.text('Solicitante', L, y + 4.5); doc.text('Aprovado por', L + W - 75, y + 4.5);
+    doc.setFontSize(8); doc.text('Gerado pelo app Baú Agrícola em ' + new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }), L, 290);
+    var nome = 'Solicitacao_compra_' + String(c.numero).padStart(4, '0') + '_' + curtoFaz(c.fazenda_id).replace(/[^A-Za-z0-9]+/g, '') + '_' + String(c.data).split('-').reverse().join('-') + '.pdf';
+    return { doc: doc, nome: nome };
+  });
+}
+function compartilharPdfCompra(c, btn) {
+  var txt = btn.innerHTML; btn.disabled = true; btn.textContent = 'Gerando PDF…';
+  gerarPdfCompra(c).then(function (g) {
+    // 1) dentro do APK: o próprio app abre a lista de envio (WhatsApp etc.)
+    if (window.AppBau && window.AppBau.compartilharPdf) {
+      window.AppBau.compartilharPdf(g.doc.output('datauristring').split(',')[1], g.nome); return;
+    }
+    var blob = g.doc.output('blob'), arq = null;
+    try { arq = new File([blob], g.nome, { type: 'application/pdf' }); } catch (e) {}
+    // 2) iPhone / Android pelo navegador: lista de envio do celular
+    if (arq && navigator.canShare && navigator.canShare({ files: [arq] })) {
+      return navigator.share({ files: [arq], title: 'Solicitação de compra ' + numCompra(c) }).catch(function (e) { if (e && e.name !== 'AbortError') throw e; });
+    }
+    // 3) computador: baixa o arquivo
+    var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = g.nome; document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+    aviso('PDF baixado: ' + g.nome, 5000);
+  }).catch(function (e) { aviso(e.message || 'Não consegui gerar o PDF.', 6000); })
+    .then(function () { btn.disabled = false; btn.innerHTML = txt; });
 }
 
 function telaMaquinas() {
@@ -1081,10 +1280,11 @@ var A = {
       if (t === 'manutencao' && S.man && !S.man.frota_id && !S.man.corrige_id) S.man.fazenda_id = null;
     }
     if (t === 'enviados') S.filtroMaq = null;
+    if (t === 'compras') carregarCompras(true);
     ir(t);
   },
   voltar: function () { if (history.length > 1) history.back(); else ir('inicio'); },
-  atualizar: function () { aviso('Atualizando…', 1500); if (tela() === 'manutencoes') carregarManutencoesGean(true); if (tela() === 'maquina') carregarHistorico(Number(paramHash('id')), true); sincronizarTudo(true); },
+  atualizar: function () { aviso('Atualizando…', 1500); if (['compras', 'compra-ver'].indexOf(tela()) >= 0) carregarCompras(true); if (tela() === 'manutencoes') carregarManutencoesGean(true); if (tela() === 'maquina') carregarHistorico(Number(paramHash('id')), true); sincronizarTudo(true); },
   sair: function () { S.folha = { tipo: 'sair' }; render(); },
   cobranca: function (el) { S.folha = { tipo: 'cobranca', id: Number(el.dataset.id) }; render(); },
   'cobranca-ok': function (el) {
@@ -1108,6 +1308,20 @@ var A = {
     if (el.dataset.t === 'leituras') { S.leit.fazenda_id = null; S.leit.valores = {}; S.leit.extras = []; }
     else { S.man.fazenda_id = null; S.man.frota_id = null; S.man.insumos = []; }
     render(); window.scrollTo(0, 0);
+  },
+  'nova-compra': function () { novaCompra(); ir('compra'); },
+  'compra-faz': function (el) { S.compra.fazenda_id = Number(el.dataset.id); render(); },
+  'compra-item-novo': function () { S.compra.itens.push({ quantidade: '', unidade: 'un', produto: '' }); render(); var q = document.querySelectorAll('[data-f="produto"]'); if (q.length) q[q.length - 1].focus(); },
+  'compra-tirar': function (el) { S.compra.itens.splice(Number(el.dataset.k), 1); render(); },
+  'salvar-compra': salvarCompra,
+  'ver-compra': function (el) { location.hash = 'compra-ver?id=' + el.dataset.id; },
+  'compra-pdf': function (el) { var c = compraAtual(); if (c) compartilharPdfCompra(c, el); },
+  'compra-texto': function (el) { var c = compraAtual(); if (c) window.open('https://wa.me/?text=' + encodeURIComponent(textoCompra(c)), '_blank'); },
+  'compra-status': function (el) {
+    var c = compraAtual(), st = el.dataset.st; el.disabled = true;
+    api('PATCH', '/rest/v1/solicitacoes_compra?id=eq.' + c.id, { status: st }, 'return=minimal')
+      .then(function () { c.status = st; aviso(st === 'comprada' ? 'Marcada como comprada ✓' : (st === 'cancelada' ? 'Solicitação cancelada' : 'Voltou para aberta')); render(); })
+      .catch(function (e) { el.disabled = false; aviso(e.semInternet ? 'Sem internet agora.' : 'Erro: ' + e.message, 5000); });
   },
   'nova-man': function () { novaManutencao(); ir('manutencao'); },
   'man-maq': function (el) { var m = maquina(Number(el.dataset.id)); S.folha = null; novaManutencao(m.id, admin() ? m.fazenda_atual_id : null); ir('manutencao'); },
@@ -1182,6 +1396,8 @@ document.addEventListener('input', function (ev) {
   else if (t === 'man') { S.man[el.dataset.f] = el.value; if (el.dataset.f === 'leitura') checarLeituraMan(); }
   else if (t === 'qtd') { var q = numero(el.value); if (q != null && !isNaN(q)) S.man.insumos[Number(el.dataset.k)].qtd = q; }
   else if (t === 'hm-busca') { S.hmBusca = el.value; S.hmMais = false; render(); pedirFotosVisiveis(); var hb = document.querySelector('[data-in="hm-busca"]'); if (hb) { hb.focus(); hb.setSelectionRange(hb.value.length, hb.value.length); } }
+  else if (t === 'compra') { S.compra[el.dataset.f] = el.value; }
+  else if (t === 'compra-item') { S.compra.itens[Number(el.dataset.k)][el.dataset.f] = el.value; }
   else if (t === 'busca') { S.folha.busca = el.value; render(); reabrirBusca(); }
   else if (t === 'busca-est') { S.est.busca = el.value; render(); var be = document.querySelector('[data-in="busca-est"]'); if (be) { be.focus(); be.setSelectionRange(be.value.length, be.value.length); } }
   else if (t === 'busca-maq') { S.buscaMaq = el.value; render(); var bm = document.querySelector('[data-in="busca-maq"]'); if (bm) { bm.focus(); bm.setSelectionRange(bm.value.length, bm.value.length); } }
@@ -1192,6 +1408,8 @@ function checarLeituraMan() {
   el.textContent = isNaN(v) ? 'Número inválido' : (v != null && ult != null && v < ult ? 'Menor que a última leitura (' + fmt(ult) + ')' : '');
 }
 document.addEventListener('change', function (ev) {
+  var el0 = ev.target;
+  if (el0.dataset && el0.dataset.in === 'compra-item' && S.compra) { S.compra.itens[Number(el0.dataset.k)][el0.dataset.f] = el0.value; return; }
   var el = ev.target; if (!el.dataset || el.dataset.in !== 'fotos' || !S.man) return;
   var arqs = Array.prototype.slice.call(el.files || []).slice(0, MAX_FOTOS - S.man.fotos.length);
   if (!arqs.length) return;

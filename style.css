@@ -186,3 +186,13 @@ input[type="date"].inp::-webkit-calendar-picker-indicator{margin-left:auto}
 .visor-topo{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:calc(10px + env(safe-area-inset-top)) 16px 10px;color:#fff;font-size:14px}
 .visor-seta{position:absolute;top:50%;transform:translateY(-50%);width:48px;height:64px;border:none;background:rgba(255,255,255,.12);color:#fff;font-size:34px;border-radius:12px}
 .visor-seta.esq{left:8px}.visor-seta.dir{right:8px}
+
+/* solicitação de compra */
+.btn-compra{gap:10px;font-size:15px;min-height:52px}
+.item-compra{display:flex;flex-direction:column;gap:6px;padding:10px 0;border-top:1px solid #EEF0F3}
+.item-compra:first-of-type{border-top:none;padding-top:0}
+select.inp{-webkit-appearance:none;appearance:none;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%235B6675' stroke-width='2'/%3E%3C/svg%3E") no-repeat right 12px center;padding-right:32px}
+.tab-compra{width:100%;border-collapse:collapse;font-size:14px}
+.tab-compra th{text-align:left;font-size:12px;color:#5B6675;font-weight:600;padding:6px 4px;border-bottom:1px solid #E3E7EC}
+.tab-compra td{padding:8px 4px;border-bottom:1px solid #EEF0F3;vertical-align:top}
+.tab-compra td:first-child{white-space:nowrap;font-weight:700}

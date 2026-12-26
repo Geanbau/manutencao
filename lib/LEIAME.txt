@@ -1,0 +1,3 @@
+Bibliotecas de terceiros usadas para gerar o PDF da solicitação de compra:
+- jsPDF 4.2.1 (MIT) — https://github.com/parallax/jsPDF
+- jsPDF-AutoTable 5.0.9 (MIT) — https://github.com/simonbengtsson/jsPDF-AutoTable

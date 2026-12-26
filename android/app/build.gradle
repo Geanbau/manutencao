@@ -3,8 +3,8 @@ plugins { id 'com.android.application' }
 // Versão do APK. Só precisa mudar quando mudar algo do APK em si (ícone, nome...).
 // As telas do app vêm do site e se atualizam sozinhas.
 // Quando o GitHub publica um APK com número maior, os celulares com APK antigo mostram o aviso "Tem versão nova".
-def versao = 3
-def versaoNome = "1.2"
+def versao = 4
+def versaoNome = "1.3"
 
 android {
     namespace 'com.bauagricola.manutencao'
@@ -35,4 +35,8 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.13.1'
 }

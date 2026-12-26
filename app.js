@@ -385,7 +385,7 @@ function render() {
   else if (t === 'manutencao') html = telaManutencao();
   else if (t === 'maquinas') html = telaMaquinas();
   else if (t === 'maquina') html = telaHistorico();
-  else if (t === 'manutencoes' && admin()) html = telaManutencoesGean();
+  else if (t === 'manutencoes') html = telaManutencoesGean();
   else if (t === 'compras') html = telaCompras();
   else if (t === 'compra') html = telaCompraNova();
   else if (t === 'compra-ver') html = telaCompraVer();
@@ -414,11 +414,11 @@ function telaLogin() {
 
 function menu(t) {
   var abas = soEstoque() ? [['estoque', 'Estoque', ICON.caixa]]
-    : [['inicio', 'Início', ICON.casa], ['leituras', 'Leituras', ICON.relogio], ['manutencao', 'Manutenção', ICON.chave], ['estoque', 'Estoque', ICON.caixa]];
+    : [['inicio', 'Início', ICON.casa], ['leituras', 'Leituras', ICON.relogio], ['manutencoes', 'Manutenção', ICON.chave], ['estoque', 'Estoque', ICON.caixa]];
   abas.push(['mais', 'Mais', ICON.mais]);
   var pend = S.fila.length;
   return '<nav class="menu"><div class="menu-in">' + abas.map(function (a) {
-    var on = t === a[0] || t === 'escolher-' + a[0] || (a[0] === 'mais' && ['maquinas', 'maquina', 'enviados', 'manutencoes', 'compras', 'compra', 'compra-ver'].indexOf(t) >= 0);
+    var on = t === a[0] || t === 'escolher-' + a[0] || (a[0] === 'manutencoes' && (t === 'manutencao' || t === 'escolher-manutencao')) || (a[0] === 'mais' && ['maquinas', 'maquina', 'enviados', 'compras', 'compra', 'compra-ver'].indexOf(t) >= 0);
     return '<button class="aba' + (on ? ' on' : '') + '" data-a="aba" data-t="' + a[0] + '">' + a[2] +
       (a[0] === 'mais' && pend ? '<span class="badge">' + pend + '</span>' : '') + a[1] + '</button>';
   }).join('') + '</div></nav>';
@@ -677,7 +677,7 @@ function salvarManutencao() {
     S.man = null;
     aviso(r.enviado ? (linha.corrige_id ? 'Correção enviada ✓' : 'Manutenção enviada ✓')
       : 'Sem internet: guardado no celular' + (comFotosGuardadas ? ', com as fotos' : '') + '. Envia sozinho quando voltar o sinal.', 4500);
-    ir(linha.corrige_id ? 'enviados' : 'inicio');
+    HM.em = 0; ir(linha.corrige_id ? 'enviados' : 'manutencoes');
   }
   faltam.reduce(function (p, n) {
     return p.then(function () { return enviarFoto(n.caminho, n.blob).then(function () { faltam = faltam.filter(function (x) { return x !== n; }); }); });
@@ -777,7 +777,6 @@ function telaMais() {
   var pequeno = function (svg) { return svg.replace(/width="2\d" height="2\d"/, 'width="18" height="18"'); };
   var opcoes = '';
   if (!soEstoque()) {
-    if (admin()) opcoes += item('aba', ' data-t="manutencoes"', pequeno(ICON.chave), 'Histórico de manutenções', 'Tudo o que foi feito nas fazendas, com as fotos dos gerentes');
     opcoes += item('aba', ' data-t="compras"', pequeno(ICON.carrinho), 'Solicitações de compra', admin() ? 'Pedidos de compra dos gerentes, com o PDF' : 'Pedir compra e ver os pedidos já feitos');
     opcoes += item('ver-maquinas', '', pequeno(ICON.trator), 'Máquinas e histórico', 'Lista das máquinas, manutenções e leituras de cada uma');
     opcoes += item('aba', ' data-t="enviados"', pequeno(ICON.lista), admin() ? 'Lançamentos dos gerentes' : 'Meus lançamentos',
@@ -806,7 +805,7 @@ function carregarManutencoesGean(forcar) {
   if (HM.carregando || (!forcar && HM.em && Date.now() - HM.em < 60000)) return;
   HM.carregando = true; HM.erro = null;
   Promise.all([
-    api('GET', '/rest/v1/historico?select=*&tipo=eq.manutencao&order=data.desc,id.desc&limit=400'),
+    api('GET', '/rest/v1/historico?select=*&tipo=eq.manutencao' + (admin() ? '' : '&fazenda_id=eq.' + S.perfil.fazenda_id) + '&order=data.desc,id.desc&limit=400'),
     api('GET', '/rest/v1/lancamentos?select=id_no_computador,fotos,criado_por_nome,criado_em&tipo=eq.manutencao&status=in.(importado,substituido)&id_no_computador=not.is.null&order=criado_em.asc&limit=1000')
   ]).then(function (r) {
     HM.linhas = r[0]; HM.fotos = {};
@@ -833,9 +832,9 @@ function telaManutencoesGean() {
     return true;
   });
   var mostrar = S.hmMais ? lista.length : 40;
-  var chips = '<div class="chips">' + [{ id: null, nome: 'Todas' }].concat(fazendasDoApp().map(function (z) { return { id: z.id, nome: curtoFaz(z.id) }; })).map(function (z) {
+  var chips = '<div class="chips">' + (!admin() ? [] : [{ id: null, nome: 'Todas' }].concat(fazendasDoApp().map(function (z) { return { id: z.id, nome: curtoFaz(z.id) }; })).map(function (z) {
     return '<button class="chip' + (f === z.id ? ' on' : '') + '" data-a="hm-faz" data-id="' + (z.id == null ? '' : z.id) + '">' + esc(z.nome) + '</button>';
-  }).join('') + '<button class="chip' + (soFotos ? ' on' : '') + '" data-a="hm-fotos">📷 Só com fotos</button></div>';
+  })).join('') + '<button class="chip' + (soFotos ? ' on' : '') + '" data-a="hm-fotos">📷 Só com fotos</button></div>';
   var cards = lista.slice(0, mostrar).map(function (x) {
     var m = maquina(x.frota_id), mid = Number(String(x.id).slice(1)), fo = HM.fotos[mid] || { fotos: [] }, o = semOrigem(x.observacao), quem = fo.quem || o.quem;
     var fotos = fo.fotos.length ? '<div class="fotos">' + fo.fotos.map(function (c, k) {
@@ -853,8 +852,17 @@ function telaManutencoesGean() {
       (quem ? '<span class="st" style="background:#EAF0FB;color:#1F3A73;align-self:flex-start">celular · ' + esc(quem) + '</span>' : '') +
       fotos + '</div>';
   }).join('');
+  var naFila = S.fila.filter(function (q) { return q.linha.tipo === 'manutencao'; }).map(function (q) {
+    var m = maquina(q.linha.frota_id);
+    return '<div class="linha" style="align-items:flex-start;flex-direction:column;gap:4px;background:#FFFBEB">' +
+      '<div style="display:flex;justify-content:space-between;width:100%;gap:8px"><span class="t1">' + esc(m ? m.patrimonio + ' · ' + nomeMaq(m) : '') + '</span><span class="peq">' + dataBR(q.linha.data) + '</span></div>' +
+      '<span style="font-size:15px;font-weight:700">' + esc((q.linha.servicos || []).join(', ')) + '</span>' +
+      '<span class="st st-fila" style="align-self:flex-start">No celular, falta enviar (sem internet)</span></div>';
+  }).join('');
+  cards = naFila + cards;
   var vazio = HM.carregando && !HM.linhas ? 'Carregando…' : 'Nenhuma manutenção encontrada.';
-  return barra('Histórico de manutenções', lista.length + (lista.length === 1 ? ' manutenção' : ' manutenções')) + '<main>' + chips +
+  return barra('Manutenções', (admin() ? (f == null ? 'todas as fazendas' : curtoFaz(f)) : nomeFaz(S.perfil.fazenda_id)) + ' · ' + lista.length + (lista.length === 1 ? ' lançada' : ' lançadas')) + '<main>' +
+    '<button class="btn" data-a="nova-man">+ Lançar manutenção</button>' + chips +
     '<input class="inp" data-in="hm-busca" placeholder="Procurar máquina ou serviço (ex.: TR-12, óleo)" value="' + esc(S.hmBusca || '') + '">' +
     (HM.erro ? '<div class="alerta-box">' + esc(HM.erro) + '</div>' : '') +
     '<section class="cartao">' + (cards || '<div class="vazio">' + vazio + '</div>') + '</section>' +

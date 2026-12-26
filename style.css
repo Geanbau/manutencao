@@ -164,3 +164,25 @@ a.linha{color:#1F2933;text-decoration:none}
 .chave-liga span{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:left .15s}
 .cobr.on .chave-liga{background:#2E8B4E}
 .cobr.on .chave-liga span{left:14px}
+
+/* campos obrigatórios */
+.obrig{color:#C0392B;font-weight:700;margin-left:3px}
+
+/* iPhone: o campo de data tem largura própria e passava por cima do campo do lado */
+.grade2 > *{min-width:0}
+.inp{min-width:0;max-width:100%}
+input[type="date"].inp{-webkit-appearance:none;appearance:none;display:block;width:100%;min-width:0;text-align:left;line-height:22px}
+input[type="date"].inp::-webkit-date-and-time-value{text-align:left;margin:0}
+input[type="date"].inp::-webkit-calendar-picker-indicator{margin-left:auto}
+
+/* fotos da manutenção */
+.fotos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;width:100%}
+.foto{position:relative;aspect-ratio:1/1;border-radius:10px;overflow:hidden;background:#EEF0F3;border:none;padding:0;display:block}
+.foto img{width:100%;height:100%;object-fit:cover;display:block}
+.foto-ja{display:flex;align-items:center;justify-content:center;height:100%;font-size:12px;color:#5B6675;text-align:center;line-height:1.4}
+.foto-tirar{position:absolute;top:4px;right:4px;width:28px;height:28px;border-radius:50%;border:none;background:rgba(15,23,42,.7);color:#fff;font-size:18px;line-height:28px;padding:0}
+.visor{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:40;display:flex;align-items:center;justify-content:center}
+.visor img{max-width:100%;max-height:86vh;object-fit:contain}
+.visor-topo{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:calc(10px + env(safe-area-inset-top)) 16px 10px;color:#fff;font-size:14px}
+.visor-seta{position:absolute;top:50%;transform:translateY(-50%);width:48px;height:64px;border:none;background:rgba(255,255,255,.12);color:#fff;font-size:34px;border-radius:12px}
+.visor-seta.esq{left:8px}.visor-seta.dir{right:8px}

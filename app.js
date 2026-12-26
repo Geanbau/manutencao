@@ -166,13 +166,92 @@ function carregar() {
   }).catch(function (e) { if (e.semInternet) S.online = false; else throw e; });
 }
 
+/* ---------------- fotos das manutenções ---------------- */
+var BUCKET = 'fotos-manutencao', MAX_FOTOS = 6, FOTOURL = {};
+function comprimirFoto(arquivo) {
+  // diminui para no máximo 1600 px e salva em JPEG (~200-400 KB), respeitando a posição da foto
+  function desenhar(img, w, h) {
+    var esc_ = Math.min(1, 1600 / Math.max(w, h)), c = document.createElement('canvas');
+    c.width = Math.round(w * esc_); c.height = Math.round(h * esc_);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return new Promise(function (ok, erro) { c.toBlob(function (b) { b ? ok(b) : erro(new Error('Não consegui ler a foto.')); }, 'image/jpeg', 0.75); });
+  }
+  if (window.createImageBitmap) {
+    return createImageBitmap(arquivo, { imageOrientation: 'from-image' })
+      .catch(function () { return createImageBitmap(arquivo); })
+      .then(function (bmp) { return desenhar(bmp, bmp.width, bmp.height); });
+  }
+  return new Promise(function (ok, erro) {
+    var img = new Image(), u = URL.createObjectURL(arquivo);
+    img.onload = function () { URL.revokeObjectURL(u); desenhar(img, img.naturalWidth, img.naturalHeight).then(ok, erro); };
+    img.onerror = function () { erro(new Error('Não consegui ler a foto.')); };
+    img.src = u;
+  });
+}
+function idb(modo, fn) {
+  return new Promise(function (ok, erro) {
+    var r = indexedDB.open('bau_fotos', 1);
+    r.onupgradeneeded = function () { r.result.createObjectStore('fotos'); };
+    r.onerror = function () { erro(r.error); };
+    r.onsuccess = function () {
+      var tx = r.result.transaction('fotos', modo), st = tx.objectStore('fotos'), q = fn(st);
+      tx.oncomplete = function () { ok(q && q.result); }; tx.onerror = function () { erro(tx.error); };
+    };
+  });
+}
+function guardarFotoNoCelular(caminho, blob) { return idb('readwrite', function (st) { return st.put(blob, caminho); }); }
+function lerFotoDoCelular(caminho) { return idb('readonly', function (st) { return st.get(caminho); }); }
+function apagarFotoDoCelular(caminho) { return idb('readwrite', function (st) { return st.delete(caminho); }).catch(function () {}); }
+function enviarFoto(caminho, blob) {
+  return garantirToken().then(function () {
+    return fetch(SUPABASE_URL + '/storage/v1/object/' + BUCKET + '/' + caminho, {
+      method: 'POST', body: blob,
+      headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + S.sessao.access, 'Content-Type': 'image/jpeg', 'x-upsert': 'false' }
+    }).catch(function () { throw new SemInternet(); });
+  }).then(function (r) {
+    if (r.ok) return;
+    return r.text().then(function (t) {
+      if (/exist|duplicate/i.test(t)) return;          // já tinha subido numa tentativa anterior
+      throw new ErroServidor(r.status, 'Foto não enviada: ' + (t || r.status));
+    });
+  });
+}
+function assinarFotos(caminhos) {
+  var agora = Date.now(), faltam = caminhos.filter(function (c) { return !FOTOURL[c] || agora - FOTOURL[c].em > 50 * 60000; });
+  if (!faltam.length) return Promise.resolve(false);
+  return api('POST', '/storage/v1/object/sign/' + BUCKET, { expiresIn: 3600, paths: faltam }).then(function (r) {
+    (r || []).forEach(function (x) { if (x.signedURL) FOTOURL[x.path] = { url: SUPABASE_URL + '/storage/v1' + x.signedURL, em: agora }; });
+    return true;
+  });
+}
+// sobe as fotos que ficaram guardadas no celular (sem internet) antes de mandar o lançamento
+function subirFotosPendentes(f) {
+  if (!f.fotosPendentes || !f.fotosPendentes.length) return Promise.resolve();
+  return f.fotosPendentes.slice().reduce(function (p, caminho) {
+    return p.then(function () {
+      return lerFotoDoCelular(caminho).then(function (blob) {
+        if (!blob) throw new ErroServidor(0, 'foto perdida');
+        return enviarFoto(caminho, blob).then(function () { return apagarFotoDoCelular(caminho); });
+      }).then(function () {
+        f.fotosPendentes = f.fotosPendentes.filter(function (c) { return c !== caminho; }); grava('fila', S.fila);
+      }).catch(function (e) {
+        if (e.semInternet) throw e;                        // sem sinal: tenta tudo de novo depois
+        f.linha.fotos = (f.linha.fotos || []).filter(function (c) { return c !== caminho; });   // foto com problema: vai sem ela
+        f.fotosPendentes = f.fotosPendentes.filter(function (c) { return c !== caminho; });
+        f.erroFoto = 'Uma foto não pôde ser enviada.'; grava('fila', S.fila);
+      });
+    });
+  }, Promise.resolve());
+}
+
 /* fila: o que foi lançado sem internet fica guardado e sai sozinho depois */
 var enviandoFila = false;
 function enviarFila() {
   if (enviandoFila || !S.fila.length || !S.sessao) return Promise.resolve(0);
   enviandoFila = true;
   var lote = S.fila.slice();
-  return api('POST', '/rest/v1/lancamentos', lote.map(function (f) { return normalizar(f.linha); }), 'return=minimal')
+  return lote.reduce(function (p, f) { return p.then(function () { return subirFotosPendentes(f); }); }, Promise.resolve())
+    .then(function () { return api('POST', '/rest/v1/lancamentos', lote.map(function (f) { return normalizar(f.linha); }), 'return=minimal'); })
     .then(function () { return lote.length; })
     .catch(function (e) {
       if (e.semInternet) throw e;
@@ -199,12 +278,12 @@ function enviarFila() {
     }, function (e) { enviandoFila = false; if (e.semInternet) { S.online = false; return 0; } throw e; });
 }
 
-var CAMPOS = ['id', 'tipo', 'fazenda_id', 'frota_id', 'data', 'leitura', 'unidade', 'proxima_manutencao', 'servicos', 'insumos', 'observacao', 'corrige_id'];
+var CAMPOS = ['id', 'tipo', 'fazenda_id', 'frota_id', 'data', 'leitura', 'unidade', 'proxima_manutencao', 'servicos', 'insumos', 'observacao', 'corrige_id', 'fotos'];
 function normalizar(l) {
   // todas as linhas com as mesmas colunas (o servidor exige isso quando vão várias juntas)
   var r = {};
   CAMPOS.forEach(function (c) { r[c] = l[c] === undefined ? null : l[c]; });
-  r.id = r.id || uuid(); r.servicos = r.servicos || []; r.insumos = r.insumos || [];
+  r.id = r.id || uuid(); r.servicos = r.servicos || []; r.insumos = r.insumos || []; r.fotos = r.fotos || [];
   return r;
 }
 function lancar(linhas) {
@@ -305,6 +384,7 @@ function render() {
   else if (t === 'manutencao') html = telaManutencao();
   else if (t === 'maquinas') html = telaMaquinas();
   else if (t === 'maquina') html = telaHistorico();
+  else if (t === 'manutencoes' && admin()) html = telaManutencoesGean();
   else if (t === 'enviados') html = telaEnviados();
   else if (t.indexOf('escolher-') === 0) html = telaEscolherFazenda(t.slice(9));
   else html = admin() ? telaGean() : telaInicio();
@@ -334,7 +414,7 @@ function menu(t) {
   abas.push(['mais', 'Mais', ICON.mais]);
   var pend = S.fila.length;
   return '<nav class="menu"><div class="menu-in">' + abas.map(function (a) {
-    var on = t === a[0] || t === 'escolher-' + a[0] || (a[0] === 'mais' && ['maquinas', 'maquina', 'enviados'].indexOf(t) >= 0);
+    var on = t === a[0] || t === 'escolher-' + a[0] || (a[0] === 'mais' && ['maquinas', 'maquina', 'enviados', 'manutencoes'].indexOf(t) >= 0);
     return '<button class="aba' + (on ? ' on' : '') + '" data-a="aba" data-t="' + a[0] + '">' + a[2] +
       (a[0] === 'mais' && pend ? '<span class="badge">' + pend + '</span>' : '') + a[1] + '</button>';
   }).join('') + '</div></nav>';
@@ -510,8 +590,9 @@ function enviarLeituras(btn) {
 function novaManutencao(frotaId, fid) {
   var m = frotaId ? maquina(frotaId) : null;
   S.man = { fazenda_id: fid || (admin() ? (S.fazSel || (m && m.fazenda_atual_id)) : S.perfil.fazenda_id) || null, frota_id: m ? m.id : null, data: hojeISO(),
-    leitura: '', servicos: [], insumos: [], proxima: '', obs: '', corrige_id: null, salvando: false };
+    leitura: '', servicos: [], outro: '', insumos: [], proxima: '', obs: '', fotos: [], corrige_id: null, salvando: false };
 }
+function obrig() { return '<span class="obrig" aria-label="obrigatório">*</span>'; }
 function telaManutencao() {
   var F = S.man, m = F.frota_id ? maquina(F.frota_id) : null, un = m ? m.unidade : 'h';
   var corr = !!F.corrige_id;
@@ -532,19 +613,27 @@ function telaManutencao() {
   return barra(corr ? 'Corrigir manutenção' : 'Lançar manutenção', nomeFaz(F.fazenda_id)) +
     '<main>' + (admin() && !corr ? '<button class="btn-mini" style="align-self:flex-start" data-a="trocar-faz" data-t="manutencao">⇄ Trocar fazenda</button>' : '') + '' + (corr ? '<div class="alerta-box">Você está <b>corrigindo</b> um lançamento. O Gean vai ver que foi corrigido e o que era antes.</div>' : '') +
     avisoSemDados() +
-    '<div class="campo"><span class="lbl">Máquina</span><button class="seletor' + (m ? '' : ' vazio-sel') + '" data-a="escolher-maq" ' + (corr ? 'disabled' : '') + '>' +
+    '<div class="campo"><span class="lbl">Máquina' + obrig() + '</span><button class="seletor' + (m ? '' : ' vazio-sel') + '" data-a="escolher-maq" ' + (corr ? 'disabled' : '') + '>' +
     '<span style="flex:1;display:flex;flex-direction:column;gap:2px">' + (m ? '<span style="font-size:16px;font-weight:700">' + esc(m.patrimonio) + ' · ' + esc(nomeMaq(m)) + '</span><span class="t2">Última leitura: ' + fmt(ult) + ' ' + un + (m.ultima_data ? ' (' + dataBR(m.ultima_data) + ')' : '') + '</span>' : '<span style="font-size:16px">Toque para escolher a máquina</span>') +
     '</span>' + ICON.seta + '</button>' + (m ? '<button class="btn-mini" style="align-self:flex-start" data-a="historico" data-id="' + m.id + '">Ver histórico desta máquina</button>' : '') + '</div>' +
-    '<div class="grade2"><div class="campo"><label class="lbl" for="man-data">Data</label><input class="inp" type="date" id="man-data" data-in="man" data-f="data" value="' + esc(F.data) + '" max="' + hojeISO() + '"></div>' +
-    '<div class="campo"><label class="lbl" for="man-lei">' + (un === 'km' ? 'Hodômetro (km)' : 'Horímetro (h)') + '</label><input class="inp" id="man-lei" inputmode="decimal" data-in="man" data-f="leitura" value="' + esc(F.leitura) + '" placeholder="' + (ult != null ? fmt(ult) : '') + '"></div></div>' +
+    '<div class="grade2"><div class="campo"><label class="lbl" for="man-data">Data' + obrig() + '</label><input class="inp" type="date" id="man-data" data-in="man" data-f="data" value="' + esc(F.data) + '" max="' + hojeISO() + '"></div>' +
+    '<div class="campo"><label class="lbl" for="man-lei">' + (un === 'km' ? 'Hodômetro (km)' : 'Horímetro (h)') + obrig() + '</label><input class="inp" id="man-lei" inputmode="decimal" data-in="man" data-f="leitura" value="' + esc(F.leitura) + '" placeholder="' + (ult != null ? fmt(ult) : '') + '"></div></div>' +
     '<div class="msg-ruim" id="man-lei-msg"></div>' +
-    '<div class="campo"><span class="lbl">O que foi feito</span><div class="chips">' +
+    '<div class="campo"><span class="lbl">O que foi feito' + obrig() + '</span><div class="chips">' +
     nomes.map(function (n) { return '<button class="chip' + (F.servicos.indexOf(n) >= 0 ? ' on' : '') + '" data-a="serv" data-n="' + esc(n) + '">' + esc(n) + '</button>'; }).join('') +
-    '<button class="chip" data-a="serv-outro">Outro…</button></div></div>' +
+    '</div><input class="inp" id="man-outro" data-in="man" data-f="outro" value="' + esc(F.outro || '') + '" placeholder="Outro serviço? Escreva aqui (ex.: troca da correia)"></div>' +
     '<section class="cartao pad"><div style="display:flex;justify-content:space-between;align-items:baseline"><h2 style="font-size:15px">Peças e óleo usados</h2><span class="peq">dá baixa no estoque</span></div>' +
     ins + '<button class="add" data-a="add-insumo">+ Adicionar peça ou óleo (da lista ou digitar nova)</button></section>' +
-    '<div class="campo"><label class="lbl" for="man-prox">Próxima manutenção em (' + un + ') — opcional</label><input class="inp" id="man-prox" inputmode="decimal" data-in="man" data-f="proxima" value="' + esc(F.proxima) + '" placeholder="' + (m && m.proxima_manutencao != null ? 'hoje está em ' + fmt(m.proxima_manutencao) : 'ex.: ' + (ult != null ? fmt(Math.round(ult + (un === 'km' ? 10000 : 250))) : '')) + '"></div>' +
+    '<div class="campo"><label class="lbl" for="man-prox">Próxima manutenção em (' + un + ')' + obrig() + '</label><input class="inp" id="man-prox" inputmode="decimal" data-in="man" data-f="proxima" value="' + esc(F.proxima) + '" placeholder="' + (m && m.proxima_manutencao != null ? 'hoje está em ' + fmt(m.proxima_manutencao) : 'ex.: ' + (ult != null ? fmt(Math.round(ult + (un === 'km' ? 10000 : 250))) : '')) + '"></div>' +
     '<div class="campo"><label class="lbl" for="man-obs">Observação (opcional)</label><textarea class="inp" id="man-obs" rows="3" data-in="man" data-f="obs">' + esc(F.obs) + '</textarea></div>' +
+    '<section class="cartao pad"><div style="display:flex;justify-content:space-between;align-items:baseline"><h2 style="font-size:15px">Fotos da manutenção</h2><span class="peq">opcional · até ' + MAX_FOTOS + '</span></div>' +
+    (F.fotos.length ? '<div class="fotos">' + F.fotos.map(function (f, k) {
+      return '<div class="foto">' + (f.url ? '<img src="' + f.url + '" alt="Foto ' + (k + 1) + '">' : '<span class="foto-ja">📷<br>já enviada</span>') +
+        '<button class="foto-tirar" data-a="foto-tirar" data-k="' + k + '" aria-label="Tirar foto">×</button></div>';
+    }).join('') + '</div>' : '') +
+    (F.fotos.length < MAX_FOTOS ? '<label class="add" style="display:flex;align-items:center;justify-content:center;gap:8px">📷 ' + (F.preparando ? 'Preparando foto…' : 'Adicionar fotos (câmera ou galeria)') +
+      '<input type="file" accept="image/*" multiple data-in="fotos" style="display:none"></label>' : '') + '</section>' +
+    '<p class="peq" style="margin:0"><span class="obrig">*</span> campos obrigatórios</p>' +
     '<div id="man-erro"></div>' +
     '<button class="btn" data-a="salvar-man"' + (F.salvando ? ' disabled' : '') + '>' + (F.salvando ? 'Enviando…' : (corr ? 'Salvar correção' : 'Salvar manutenção')) + '</button></main>';
 }
@@ -552,24 +641,53 @@ function salvarManutencao() {
   var F = S.man, m = F.frota_id ? maquina(F.frota_id) : null, erros = [];
   if (!m) erros.push('Escolha a máquina.');
   if (!F.data) erros.push('Informe a data.');
-  if (!F.servicos.length) erros.push('Marque pelo menos um serviço em "O que foi feito".');
+  var servicos = F.servicos.slice(), outro = (F.outro || '').trim();
+  if (outro && servicos.indexOf(outro) < 0) servicos.push(outro);
+  if (!servicos.length) erros.push('Marque pelo menos um serviço em "O que foi feito" (ou escreva no campo "Outro serviço").');
   var lei = numero(F.leitura), prox = numero(F.proxima);
+  if (m && lei == null) erros.push('Informe o ' + (m.unidade === 'km' ? 'hodômetro (km)' : 'horímetro') + ' de hoje.');
+  if (prox == null) erros.push('Informe a próxima manutenção.');
+  if (F.preparando) erros.push('Espere a foto terminar de carregar.');
   if (isNaN(lei)) erros.push('Leitura inválida.');
   if (isNaN(prox)) erros.push('Próxima manutenção inválida.');
   if (m && lei != null && !isNaN(lei) && !F.corrige_id) { var ult = ultimaConhecida(m); if (ult != null && lei < ult) erros.push('A leitura está menor que a última (' + fmt(ult) + ' ' + m.unidade + ').'); }
-  if (prox != null && lei == null) erros.push('Para informar a próxima manutenção, preencha também a leitura de hoje.');
   if (prox != null && lei != null && prox <= lei) erros.push('A próxima manutenção precisa ser maior que a leitura de hoje.');
   var box = document.getElementById('man-erro');
   if (erros.length) { box.innerHTML = '<div class="erro-box">' + erros.map(esc).join('<br>') + '</div>'; box.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
   var linha = { tipo: 'manutencao', fazenda_id: F.fazenda_id, frota_id: m.id, data: F.data, leitura: lei, unidade: m.unidade,
-    proxima_manutencao: prox, servicos: F.servicos.slice(), observacao: F.obs.trim() || null, corrige_id: F.corrige_id || null,
+    proxima_manutencao: prox, servicos: servicos, observacao: F.obs.trim() || null, corrige_id: F.corrige_id || null,
     insumos: F.insumos.filter(function (i) { return Number(i.qtd) > 0; }).map(function (i) { return { insumo_id: i.insumo_id || null, descricao: i.descricao, quantidade: Number(i.qtd), unidade: i.unidade || 'un' }; }) };
+  // fotos: as que já estavam (correção) continuam; as novas sobem antes do lançamento
+  linha.id = uuid();
+  var mantidas = F.fotos.filter(function (f) { return f.caminho && !f.blob; }).map(function (f) { return f.caminho; });
+  var novas = F.fotos.filter(function (f) { return f.blob; }).map(function (f, k) {
+    return { blob: f.blob, caminho: F.fazenda_id + '/' + linha.id + '/' + (mantidas.length + k + 1) + '.jpg' };
+  });
+  linha.fotos = mantidas.concat(novas.map(function (n) { return n.caminho; }));
   F.salvando = true; render();
-  lancar([linha]).then(function (r) {
+  var faltam = novas.slice();
+  function terminar(r, comFotosGuardadas) {
+    novas.forEach(function (n) { var f = F.fotos.filter(function (x) { return x.blob === n.blob; })[0]; if (f && f.url) URL.revokeObjectURL(f.url); });
     S.man = null;
-    aviso(r.enviado ? (linha.corrige_id ? 'Correção enviada ✓' : 'Manutenção enviada ✓') : 'Sem internet: guardado no celular. Envia sozinho quando voltar o sinal.', 4500);
+    aviso(r.enviado ? (linha.corrige_id ? 'Correção enviada ✓' : 'Manutenção enviada ✓')
+      : 'Sem internet: guardado no celular' + (comFotosGuardadas ? ', com as fotos' : '') + '. Envia sozinho quando voltar o sinal.', 4500);
     ir(linha.corrige_id ? 'enviados' : 'inicio');
-  }).catch(function (e) { F.salvando = false; render(); var b = document.getElementById('man-erro'); if (b) b.innerHTML = '<div class="erro-box">Não deu certo: ' + esc(e.message) + '</div>'; });
+  }
+  faltam.reduce(function (p, n) {
+    return p.then(function () { return enviarFoto(n.caminho, n.blob).then(function () { faltam = faltam.filter(function (x) { return x !== n; }); }); });
+  }, Promise.resolve())
+    .then(function () { return lancar([linha]).then(function (r) { terminar(r, false); }); })
+    .catch(function (e) {
+      if (e.semInternet) {
+        // sem sinal no meio das fotos: guarda o que falta no celular e põe o lançamento na fila
+        return Promise.all(faltam.map(function (n) { return guardarFotoNoCelular(n.caminho, n.blob); })).then(function () {
+          S.fila.push({ linha: normalizar(linha), criado: Date.now(), nome: S.perfil.nome, fotosPendentes: faltam.map(function (n) { return n.caminho; }) });
+          grava('fila', S.fila); S.online = false; terminar({ enviado: false }, true);
+        });
+      }
+      throw e;
+    })
+    .catch(function (e) { F.salvando = false; render(); var b = document.getElementById('man-erro'); if (b) b.innerHTML = '<div class="erro-box">Não deu certo: ' + esc(e.message) + '</div>'; });
 }
 
 /* ---------- máquinas ---------- */
@@ -653,6 +771,7 @@ function telaMais() {
   var pequeno = function (svg) { return svg.replace(/width="2\d" height="2\d"/, 'width="18" height="18"'); };
   var opcoes = '';
   if (!soEstoque()) {
+    if (admin()) opcoes += item('aba', ' data-t="manutencoes"', pequeno(ICON.chave), 'Histórico de manutenções', 'Tudo o que foi feito nas fazendas, com as fotos dos gerentes');
     opcoes += item('ver-maquinas', '', pequeno(ICON.trator), 'Máquinas e histórico', 'Lista das máquinas, manutenções e leituras de cada uma');
     opcoes += item('aba', ' data-t="enviados"', pequeno(ICON.lista), admin() ? 'Lançamentos dos gerentes' : 'Meus lançamentos',
       pend ? '<b style="color:#A6450B">' + pend + ' guardado(s) no celular, falta enviar</b>' : 'O que foi enviado e se já foi gravado',
@@ -672,6 +791,67 @@ function telaMais() {
     '<main><section class="cartao">' + opcoes + '</section>' +
     '<button class="btn2" style="color:#A61B1B;border-color:#F1C4C4" data-a="sair">' + ICON.sair + 'Sair da conta</button>' +
     '<p class="peq" style="margin:0;text-align:center">Baú Agrícola · ' + (manterConectado() ? 'conectado neste celular' : 'sai ao fechar o app') + '</p></main>';
+}
+
+/* ---------- histórico de manutenções (só o Gean) ---------- */
+var HM = { linhas: null, fotos: {}, em: 0, carregando: false, erro: null };
+function carregarManutencoesGean(forcar) {
+  if (HM.carregando || (!forcar && HM.em && Date.now() - HM.em < 60000)) return;
+  HM.carregando = true; HM.erro = null;
+  Promise.all([
+    api('GET', '/rest/v1/historico?select=*&tipo=eq.manutencao&order=data.desc,id.desc&limit=400'),
+    api('GET', '/rest/v1/lancamentos?select=id_no_computador,fotos,criado_por_nome,criado_em&tipo=eq.manutencao&status=in.(importado,substituido)&id_no_computador=not.is.null&order=criado_em.asc&limit=1000')
+  ]).then(function (r) {
+    HM.linhas = r[0]; HM.fotos = {};
+    r[1].forEach(function (l) { HM.fotos[l.id_no_computador] = { fotos: l.fotos || [], quem: l.criado_por_nome }; });   // a mais recente vale (correções)
+    HM.em = Date.now();
+  }).catch(function (e) { HM.erro = e.semInternet ? 'Sem internet agora.' : e.message; })
+    .then(function () { HM.carregando = false; if (tela() === 'manutencoes') { render(); pedirFotosVisiveis(); } });
+}
+function pedirFotosVisiveis() {
+  var cs = []; document.querySelectorAll('img[data-foto]').forEach(function (i) { if (!i.getAttribute('src')) cs.push(i.dataset.foto); });
+  if (!cs.length) return;
+  assinarFotos(cs).then(function () {
+    document.querySelectorAll('img[data-foto]').forEach(function (i) { var u = FOTOURL[i.dataset.foto]; if (u && !i.getAttribute('src')) i.src = u.url; });
+  }).catch(function () {});
+}
+function telaManutencoesGean() {
+  if (!HM.em && !HM.carregando) carregarManutencoesGean();
+  var f = S.hmFaz == null ? null : S.hmFaz, b = (S.hmBusca || '').toLowerCase(), soFotos = !!S.hmFotos;
+  var lista = (HM.linhas || []).filter(function (x) {
+    var m = maquina(x.frota_id), mid = Number(String(x.id).slice(1)), fo = HM.fotos[mid];
+    if (f != null && x.fazenda_id !== f) return false;
+    if (soFotos && !(fo && fo.fotos.length)) return false;
+    if (b && !((m ? m.patrimonio + ' ' + m.equipamento : '') + ' ' + (x.servicos || []).join(' ')).toLowerCase().includes(b)) return false;
+    return true;
+  });
+  var mostrar = S.hmMais ? lista.length : 40;
+  var chips = '<div class="chips">' + [{ id: null, nome: 'Todas' }].concat(fazendasDoApp().map(function (z) { return { id: z.id, nome: curtoFaz(z.id) }; })).map(function (z) {
+    return '<button class="chip' + (f === z.id ? ' on' : '') + '" data-a="hm-faz" data-id="' + (z.id == null ? '' : z.id) + '">' + esc(z.nome) + '</button>';
+  }).join('') + '<button class="chip' + (soFotos ? ' on' : '') + '" data-a="hm-fotos">📷 Só com fotos</button></div>';
+  var cards = lista.slice(0, mostrar).map(function (x) {
+    var m = maquina(x.frota_id), mid = Number(String(x.id).slice(1)), fo = HM.fotos[mid] || { fotos: [] }, o = semOrigem(x.observacao), quem = fo.quem || o.quem;
+    var fotos = fo.fotos.length ? '<div class="fotos">' + fo.fotos.map(function (c, k) {
+      var u = FOTOURL[c];
+      return '<button class="foto" data-a="ver-foto" data-k="' + k + '" data-lista="' + esc(JSON.stringify(fo.fotos)) + '"><img data-foto="' + esc(c) + '"' + (u ? ' src="' + u.url + '"' : '') + ' alt="Foto ' + (k + 1) + '"></button>';
+    }).join('') + '</div>' : '';
+    return '<div class="linha" style="align-items:flex-start;flex-direction:column;gap:4px">' +
+      '<div style="display:flex;justify-content:space-between;width:100%;gap:8px"><span class="t1">' + esc(m ? m.patrimonio + ' · ' + nomeMaq(m) : 'Máquina ' + x.frota_id) + '</span>' +
+      '<span class="peq" style="white-space:nowrap">' + dataBR(x.data) + '/' + String(x.data).slice(0, 4) + '</span></div>' +
+      '<span class="t2">' + esc(curtoFaz(x.fazenda_id) || '—') + (x.leitura != null ? ' · ' + fmt(x.leitura) + ' ' + esc(x.unidade || '') : '') +
+      (x.proxima_manutencao != null ? ' · próxima em ' + fmt(x.proxima_manutencao) : '') + '</span>' +
+      '<span style="font-size:15px;font-weight:700">' + esc((x.servicos || []).join(', ') || 'Manutenção') + '</span>' +
+      (x.insumos && x.insumos.length ? '<span class="t2">Peças: ' + x.insumos.map(function (i) { return esc(i.descricao) + ' ' + fmt(i.quantidade) + ' ' + esc(i.unidade || ''); }).join('; ') + '</span>' : '') +
+      (o.resto ? '<span class="t2">“' + esc(o.resto) + '”</span>' : '') +
+      (quem ? '<span class="st" style="background:#EAF0FB;color:#1F3A73;align-self:flex-start">celular · ' + esc(quem) + '</span>' : '') +
+      fotos + '</div>';
+  }).join('');
+  var vazio = HM.carregando && !HM.linhas ? 'Carregando…' : 'Nenhuma manutenção encontrada.';
+  return barra('Histórico de manutenções', lista.length + (lista.length === 1 ? ' manutenção' : ' manutenções')) + '<main>' + chips +
+    '<input class="inp" data-in="hm-busca" placeholder="Procurar máquina ou serviço (ex.: TR-12, óleo)" value="' + esc(S.hmBusca || '') + '">' +
+    (HM.erro ? '<div class="alerta-box">' + esc(HM.erro) + '</div>' : '') +
+    '<section class="cartao">' + (cards || '<div class="vazio">' + vazio + '</div>') + '</section>' +
+    (lista.length > mostrar ? '<button class="btn2" data-a="hm-mais">Mostrar mais ' + (lista.length - mostrar) + '</button>' : '') + '</main>';
 }
 
 function telaMaquinas() {
@@ -811,19 +991,27 @@ function corrigir(id) {
   if (l.tipo === 'leitura') { S.folha = { tipo: 'corr-leit', lanc: l }; render(); return; }
   S.man = { fazenda_id: l.fazenda_id, frota_id: l.frota_id, data: l.data, leitura: l.leitura != null ? fmt(l.leitura) : '', servicos: (l.servicos || []).slice(),
     insumos: (l.insumos || []).map(function (i) { return { insumo_id: i.insumo_id, descricao: i.descricao, unidade: i.unidade, qtd: i.quantidade }; }),
-    proxima: l.proxima_manutencao != null ? fmt(l.proxima_manutencao) : '', obs: l.observacao || '', corrige_id: l.id, salvando: false };
+    proxima: l.proxima_manutencao != null ? fmt(l.proxima_manutencao) : '', obs: l.observacao || '', outro: '',
+    fotos: (l.fotos || []).map(function (c) { return { caminho: c }; }), corrige_id: l.id, salvando: false };
   ir('manutencao');
 }
 function deNovo(id) {
   var l = lancsVivos().filter(function (x) { return x.id === id; })[0]; if (!l) return;
   if (l.tipo === 'leitura') { S.leit.valores = {}; S.leit.valores[l.frota_id] = fmt(l.leitura); S.leit.data = l.data; if (maquina(l.frota_id) && maquina(l.frota_id).fazenda_atual_id !== l.fazenda_id) S.leit.extras.push(l.frota_id); ir('leituras'); return; }
-  corrigir(id); S.man.corrige_id = null; render();
+  corrigir(id); S.man.corrige_id = null; S.man.fotos = []; render();
 }
 
 /* ---------- folhas (escolhas que abrem de baixo) ---------- */
 function folha() {
   var f = S.folha; if (!f) return '';
   var corpo = '', titulo = '';
+  if (f.tipo === 'foto') {
+    var cam = f.lista[f.k], u = FOTOURL[cam];
+    if (!u) assinarFotos([cam]).then(function (ok) { if (ok && S.folha === f) render(); }).catch(function () {});
+    return '<div class="visor" data-a="fecha-fundo"><div class="visor-topo"><span>' + (f.k + 1) + ' de ' + f.lista.length + '</span><button class="fechar" style="color:#fff" data-a="fecha">Fechar</button></div>' +
+      (u ? '<img src="' + u.url + '" alt="Foto da manutenção">' : '<span style="color:#C9D1E6">Carregando…</span>') +
+      (f.lista.length > 1 ? '<button class="visor-seta esq" data-a="foto-mudar" data-d="-1" aria-label="Anterior">‹</button><button class="visor-seta dir" data-a="foto-mudar" data-d="1" aria-label="Próxima">›</button>' : '') + '</div>';
+  }
   if (f.tipo === 'cobranca') {
     var lig = cobrancaLigada(f.id), ger = D().perfis.filter(function (p) { return p.papel === 'gerente' && p.fazenda_id === f.id; }).map(function (p) { return p.nome; }).join(' e ') || 'o gerente';
     titulo = (lig ? 'Desligar' : 'Ligar') + ' a cobrança · ' + curtoFaz(f.id);
@@ -896,7 +1084,7 @@ var A = {
     ir(t);
   },
   voltar: function () { if (history.length > 1) history.back(); else ir('inicio'); },
-  atualizar: function () { aviso('Atualizando…', 1500); if (tela() === 'maquina') carregarHistorico(Number(paramHash('id')), true); sincronizarTudo(true); },
+  atualizar: function () { aviso('Atualizando…', 1500); if (tela() === 'manutencoes') carregarManutencoesGean(true); if (tela() === 'maquina') carregarHistorico(Number(paramHash('id')), true); sincronizarTudo(true); },
   sair: function () { S.folha = { tipo: 'sair' }; render(); },
   cobranca: function (el) { S.folha = { tipo: 'cobranca', id: Number(el.dataset.id) }; render(); },
   'cobranca-ok': function (el) {
@@ -956,6 +1144,12 @@ var A = {
     render();
   },
   'salvar-man': salvarManutencao,
+  'hm-faz': function (el) { S.hmFaz = el.dataset.id ? Number(el.dataset.id) : null; S.hmMais = false; render(); pedirFotosVisiveis(); },
+  'hm-fotos': function () { S.hmFotos = !S.hmFotos; S.hmMais = false; render(); pedirFotosVisiveis(); },
+  'hm-mais': function () { S.hmMais = true; render(); pedirFotosVisiveis(); },
+  'foto-tirar': function (el) { var f = S.man.fotos.splice(Number(el.dataset.k), 1)[0]; if (f && f.url) URL.revokeObjectURL(f.url); render(); },
+  'ver-foto': function (el) { S.folha = { tipo: 'foto', lista: JSON.parse(el.dataset.lista), k: Number(el.dataset.k) }; render(); },
+  'foto-mudar': function (el) { var f = S.folha; f.k = (f.k + Number(el.dataset.d) + f.lista.length) % f.lista.length; render(); },
   'enviar-leit': function (el) { enviarLeituras(el); },
   corrigir: function (el) { corrigir(el.dataset.id); },
   'de-novo': function (el) { deNovo(el.dataset.id); },
@@ -987,6 +1181,7 @@ document.addEventListener('input', function (ev) {
   else if (t === 'leit-data') { S.leit.data = el.value; atualizarResumoLeituras(); }
   else if (t === 'man') { S.man[el.dataset.f] = el.value; if (el.dataset.f === 'leitura') checarLeituraMan(); }
   else if (t === 'qtd') { var q = numero(el.value); if (q != null && !isNaN(q)) S.man.insumos[Number(el.dataset.k)].qtd = q; }
+  else if (t === 'hm-busca') { S.hmBusca = el.value; S.hmMais = false; render(); pedirFotosVisiveis(); var hb = document.querySelector('[data-in="hm-busca"]'); if (hb) { hb.focus(); hb.setSelectionRange(hb.value.length, hb.value.length); } }
   else if (t === 'busca') { S.folha.busca = el.value; render(); reabrirBusca(); }
   else if (t === 'busca-est') { S.est.busca = el.value; render(); var be = document.querySelector('[data-in="busca-est"]'); if (be) { be.focus(); be.setSelectionRange(be.value.length, be.value.length); } }
   else if (t === 'busca-maq') { S.buscaMaq = el.value; render(); var bm = document.querySelector('[data-in="busca-maq"]'); if (bm) { bm.focus(); bm.setSelectionRange(bm.value.length, bm.value.length); } }
@@ -996,6 +1191,17 @@ function checarLeituraMan() {
   var v = numero(S.man.leitura), ult = ultimaConhecida(m);
   el.textContent = isNaN(v) ? 'Número inválido' : (v != null && ult != null && v < ult ? 'Menor que a última leitura (' + fmt(ult) + ')' : '');
 }
+document.addEventListener('change', function (ev) {
+  var el = ev.target; if (!el.dataset || el.dataset.in !== 'fotos' || !S.man) return;
+  var arqs = Array.prototype.slice.call(el.files || []).slice(0, MAX_FOTOS - S.man.fotos.length);
+  if (!arqs.length) return;
+  var F = S.man; F.preparando = true; render();
+  arqs.reduce(function (p, a) {
+    return p.then(function () { return comprimirFoto(a).then(function (b) { F.fotos.push({ blob: b, url: URL.createObjectURL(b) }); }); });
+  }, Promise.resolve())
+    .catch(function (e) { aviso(e.message || 'Não consegui ler a foto.', 5000); })
+    .then(function () { F.preparando = false; if (S.man === F && tela() === 'manutencao') render(); });
+});
 document.addEventListener('submit', function (ev) {
   if (ev.target.id !== 'form-login') return;
   ev.preventDefault();
@@ -1009,7 +1215,7 @@ document.addEventListener('submit', function (ev) {
       err.textContent = e.semInternet ? 'Sem internet. Para entrar a primeira vez precisa de sinal.' : (/invalid|credentials|400/i.test(e.message + e.status) ? 'Usuário ou senha errados.' : e.message);
     });
 });
-window.addEventListener('hashchange', function () { S.folha = null; render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', function () { S.folha = null; render(); window.scrollTo(0, 0); if (tela() === 'manutencoes') { carregarManutencoesGean(); pedirFotosVisiveis(); } });
 
 /* ---------------- sincronização do celular ---------------- */
 var ultimaAtualizacao = 0;

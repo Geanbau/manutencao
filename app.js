@@ -1080,9 +1080,9 @@ function telaMaquinas() {
       (semFaz.length ? '<div class="alerta-box"><b>' + semFaz.length + (semFaz.length === 1 ? ' máquina está sem fazenda' : ' máquinas estão sem fazenda') + '</b> e por isso não aparecem nas leituras. Toque para escolher a fazenda:' +
         '<div class="chips" style="margin-top:8px">' + semFaz.map(function (m) { return '<button class="chip" data-a="frota-editar" data-id="' + m.id + '">' + esc(m.patrimonio) + '</button>'; }).join('') + '</div></div>' : '');
     var inat = (FROTA.lista || []).filter(function (f) { return !f.ativo; });
-    if (inat.length) tiradas = '<h2 style="font-size:15px;margin:6px 0 0">Tiradas da frota (' + inat.length + ')</h2><section class="cartao">' + inat.map(function (f) {
+    if (inat.length) tiradas = '<h2 style="font-size:15px;margin:6px 0 0">Máquinas desligadas (' + inat.length + ')</h2><section class="cartao">' + inat.map(function (f) {
       return '<button class="linha" data-a="frota-editar" data-id="' + f.id + '"><span class="meio"><span class="t1" style="color:#5B6675">' + esc(f.patrimonio) + ' · ' + esc(nomeMaq(f)) + '</span>' +
-        '<span class="t2">Fora da frota · toque para ver ou devolver</span></span>' + ICON.seta + '</button>';
+        '<span class="t2">Desligada' + (f.fazenda_atual_id ? ' · ' + esc(curtoFaz(f.fazenda_atual_id)) : '') + ' · toque para religar</span></span>' + ICON.seta + '</button>';
     }).join('') + '</section>';
   }
   return barra('Máquinas', fid != null ? nomeFaz(fid) : 'todas as fazendas') + '<main>' + avisoSemDados() + adm + chips +
@@ -1102,8 +1102,12 @@ var FROTA = { lista: null, em: 0, carregando: false, erro: null };
 function carregarFrota(forcar) {
   if (!admin() || FROTA.carregando || (!forcar && FROTA.em && Date.now() - FROTA.em < 30000)) return;
   FROTA.carregando = true; FROTA.erro = null;
-  api('GET', '/rest/v1/frota?select=*&order=patrimonio')
-    .then(function (r) { FROTA.lista = r; FROTA.em = Date.now(); })
+  Promise.all([api('GET', '/rest/v1/frota?select=*&order=patrimonio'), api('GET', '/rest/v1/maquinas?select=id,fazenda_atual_id,fora_do_lancamento&ativo=eq.false')])
+    .then(function (r) {
+      var info = {}; r[1].forEach(function (m) { info[m.id] = m; });
+      r[0].forEach(function (f) { if (info[f.id]) { f.fazenda_atual_id = info[f.id].fazenda_atual_id; f.fora_do_lancamento = info[f.id].fora_do_lancamento; } });
+      FROTA.lista = r[0]; FROTA.em = Date.now();
+    })
     .catch(function (e) { FROTA.erro = e.semInternet ? 'Sem internet agora.' : e.message; })
     .then(function () { FROTA.carregando = false; if (['maquinas', 'frota-editar'].indexOf(tela()) >= 0) render(); });
 }
@@ -1128,7 +1132,7 @@ function abrirEdicaoMaq(id) {
   var m = id ? maquina(id) : null, c = id ? cadastroMaq(id) : null, base = c || m || {};
   S.fe = { id: id || null, patrimonio: base.patrimonio || '', nome: nomeSemPat(base.equipamento, base.patrimonio), categoria: base.categoria || '', outraCat: '',
     marca: (c && c.marca) || '', modelo: (c && c.modelo) || '', ano: (c && c.ano) || '', placa: (c && c.placa) || '',
-    fazenda_id: m ? m.fazenda_atual_id : (id ? null : (S.fazSel || null)), nas_leituras: m ? !m.fora_do_lancamento : true,
+    fazenda_id: m ? m.fazenda_atual_id : (c ? (c.fazenda_atual_id || null) : (S.fazSel || null)), nas_leituras: !(m || c || {}).fora_do_lancamento,
     ativo: c ? c.ativo !== false : true, salvando: false };
 }
 function telaFrotaEditar() {
@@ -1147,7 +1151,7 @@ function telaFrotaEditar() {
     return '<div class="campo"><label class="lbl" for="fe-' + f + '">' + rotulo + '</label><input class="inp" id="fe-' + f + '" data-in="fe" data-f="' + f + '" value="' + esc(F[f]) + '" placeholder="' + esc(ph) + '"' + (extra || '') + '></div>';
   };
   return barra(F.id ? 'Cadastro da máquina' : 'Incluir máquina', F.id ? F.patrimonio : 'nova na frota') + '<main>' +
-    (!F.ativo ? '<div class="alerta-box"><b>Esta máquina foi tirada da frota.</b> O histórico continua guardado. Para voltar a usar, confira a fazenda e toque em “Devolver para a frota”.</div>' : '') +
+    (!F.ativo ? '<div class="alerta-box"><b>Esta máquina está desligada.</b> Todos os dados dela continuam guardados. Para voltar a usar, confira a fazenda e toque em “Religar máquina”.</div>' : '') +
     '<div class="grade2">' + campo('patrimonio', 'Patrimônio' + obrig(), 'Ex.: TR-22', ' autocapitalize="characters"') +
     '<div class="campo"><label class="lbl" for="fe-categoria">Categoria' + obrig() + '</label><select class="inp" id="fe-categoria" data-in="fe" data-f="categoria">' +
     '<option value="">Escolha…</option>' + cats.map(function (c) { return '<option' + (F.categoria === c ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') +
@@ -1162,8 +1166,8 @@ function telaFrotaEditar() {
     '<div class="grade2">' + campo('marca', 'Marca', 'Ex.: John Deere') + campo('modelo', 'Modelo', 'Ex.: 6125J') + '</div>' +
     '<div class="grade2">' + campo('ano', 'Ano', 'Ex.: 2021', ' inputmode="numeric"') + campo('placa', 'Placa', 'Só veículos', ' autocapitalize="characters"') + '</div>' +
     '<p class="peq" style="margin:0">Veículo, caminhão e moto usam km; as outras categorias usam horímetro (h). <span class="obrig">*</span> obrigatório</p><div id="fe-erro"></div>' +
-    '<button class="btn" data-a="salvar-maq"' + (F.salvando ? ' disabled' : '') + '>' + (F.salvando ? 'Salvando…' : (!F.ativo ? 'Devolver para a frota' : (F.id ? 'Salvar alterações' : 'Incluir na frota'))) + '</button>' +
-    (F.id && F.ativo ? '<button class="btn2" style="color:#A61B1B;border-color:#F1C4C4" data-a="tirar-maq">Tirar da frota</button>' : '') + '</main>';
+    '<button class="btn" data-a="salvar-maq"' + (F.salvando ? ' disabled' : '') + '>' + (F.salvando ? 'Salvando…' : (!F.ativo ? 'Religar máquina' : (F.id ? 'Salvar alterações' : 'Incluir na frota'))) + '</button>' +
+    (F.id && F.ativo ? '<button class="btn2" style="color:#A61B1B;border-color:#F1C4C4" data-a="tirar-maq">Desligar máquina</button>' : '') + '</main>';
 }
 function salvarMaq(ativo) {
   var F = S.fe, erros = [], cat = F.categoria === '__outra' ? String(F.outraCat || '').trim() : F.categoria;
@@ -1181,7 +1185,7 @@ function salvarMaq(ativo) {
       S.fe = null; FROTA.em = 0; HIST = {};
       return carregar().then(function () {
         carregarFrota(true);
-        aviso(r.patrimonio + (novo ? ' incluída na frota ✓' : (!ativo ? ' tirada da frota' : (devolveu ? ' devolvida para a frota ✓' : ' salva ✓'))), 4000);
+        aviso(r.patrimonio + (novo ? ' incluída na frota ✓' : (!ativo ? ' desligada' : (devolveu ? ' religada ✓' : ' salva ✓'))), 4000);
         if (ativo && !novo) history.back(); else location.replace('#maquinas');
       });
     })
@@ -1345,9 +1349,9 @@ function folha() {
       (S.fila.length ? '<div class="erro-box"><b>Atenção:</b> ' + S.fila.length + ' lançamento(s) ainda não foram enviados (falta internet). Se sair agora, eles vão junto com a próxima pessoa que entrar. Melhor enviar antes.</div>' : '') +
       '<button class="btn" style="background:#A61B1B" data-a="sair-ok">Sair</button><button class="btn2" data-a="fecha">Cancelar</button>';
   } else if (f.tipo === 'tirar-maq') {
-    titulo = 'Tirar ' + (S.fe ? S.fe.patrimonio : '') + ' da frota';
-    corpo = '<p style="margin:0;font-size:15px;line-height:1.45">Ela some das listas, das leituras e dos avisos de manutenção. <b>O histórico continua guardado</b> e dá para devolver depois em Máquinas → Tiradas da frota.</p>' +
-      '<button class="btn" style="background:#A61B1B" data-a="tirar-maq-ok">Tirar da frota</button><button class="btn2" data-a="fecha">Cancelar</button>';
+    titulo = 'Desligar ' + (S.fe ? S.fe.patrimonio : '');
+    corpo = '<p style="margin:0;font-size:15px;line-height:1.45">Ela sai das listas, das leituras e dos avisos de manutenção. <b>Nada é apagado:</b> cadastro, fazenda, leituras, manutenções e fotos ficam guardados. Para religar, é só ir em Máquinas → Máquinas desligadas.</p>' +
+      '<button class="btn" style="background:#A61B1B" data-a="tirar-maq-ok">Desligar máquina</button><button class="btn2" data-a="fecha">Cancelar</button>';
   } else if (f.tipo === 'maq' || f.tipo === 'chegou') {
     titulo = f.tipo === 'chegou' ? 'Qual máquina chegou?' : 'Escolha a máquina';
     var fid = f.tipo === 'chegou' ? fidLeitura() : S.man.fazenda_id;
@@ -1628,8 +1632,11 @@ var NOVIDADES = [
     { icone: '✳️', titulo: 'Campos obrigatórios', texto: 'Os campos com * precisam ser preenchidos para salvar a manutenção.', para: ['admin', 'gerente'] }
   ] },
   { v: 2, data: '2026-12-29', tipo: 'melhoria', itens: [
-    { icone: '🚜', titulo: 'Incluir e tirar máquinas', texto: 'Em Mais → Máquinas e histórico dá para incluir máquina nova, mudar a fazenda e tirar da frota.', para: ['admin'] },
+    { icone: '🚜', titulo: 'Incluir e tirar máquinas', texto: 'Em Mais → Máquinas e histórico dá para incluir máquina nova e mudar a fazenda de uma máquina.', para: ['admin'] },
     { icone: '📋', titulo: 'Leituras completas', texto: 'Nas suas leituras aparecem todas as máquinas da fazenda, inclusive os tratores que o gerente não lança.', para: ['admin'] }
+  ] },
+  { v: 3, data: '2026-12-29', tipo: 'melhoria', itens: [
+    { icone: '⏸️', titulo: 'Desligar e religar máquina', texto: 'Máquina desligada sai das listas, mas guarda tudo (fazenda, leituras, manutenções). Dá para religar quando quiser.', para: ['admin'] }
   ] }
 ];
 var NOV_ULTIMA = NOVIDADES[NOVIDADES.length - 1].v;

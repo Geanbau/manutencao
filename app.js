@@ -1637,7 +1637,8 @@ var NOVIDADES = [
   ] },
   { v: 3, data: '2026-12-29', tipo: 'melhoria', itens: [
     { icone: '⏸️', titulo: 'Desligar e religar máquina', texto: 'Máquina desligada sai das listas, mas guarda tudo (fazenda, leituras, manutenções). Dá para religar quando quiser.', para: ['admin'] }
-  ] }
+  ] },
+  { v: 4, data: '2026-12-29', tipo: 'correcao' }
 ];
 var NOV_ULTIMA = NOVIDADES[NOVIDADES.length - 1].v;
 var NOV_JA_LOGADO = !!(S.sessao && S.perfil);   // quem já usava o app antes desta atualização vê as novidades

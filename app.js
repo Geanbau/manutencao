@@ -1131,7 +1131,7 @@ function nomeSemPat(e, pat) {
 function abrirEdicaoMaq(id) {
   var m = id ? maquina(id) : null, c = id ? cadastroMaq(id) : null, base = c || m || {};
   S.fe = { id: id || null, patrimonio: base.patrimonio || '', nome: nomeSemPat(base.equipamento, base.patrimonio), categoria: base.categoria || '', outraCat: '',
-    marca: (c && c.marca) || '', modelo: (c && c.modelo) || '', ano: (c && c.ano) || '', placa: (c && c.placa) || '',
+    marca: (c && c.marca) || '', modelo: (c && c.modelo) || '', ano: (c && c.ano) || '', placa: (c && c.placa) || '', chassi: (c && c.chassi) || '', numero_serie: (c && c.numero_serie) || '',
     fazenda_id: m ? m.fazenda_atual_id : (c ? (c.fazenda_atual_id || null) : (S.fazSel || null)), nas_leituras: !(m || c || {}).fora_do_lancamento,
     ativo: c ? c.ativo !== false : true, salvando: false };
 }
@@ -1165,6 +1165,7 @@ function telaFrotaEditar() {
     '<small style="color:#5B6675;font-weight:400">Desligue para os tratores acompanhados por outro app. Você sempre vê todas nas suas leituras.</small></span><span class="chave-liga"><span></span></span></button>' +
     '<div class="grade2">' + campo('marca', 'Marca', 'Ex.: John Deere') + campo('modelo', 'Modelo', 'Ex.: 6125J') + '</div>' +
     '<div class="grade2">' + campo('ano', 'Ano', 'Ex.: 2021', ' inputmode="numeric"') + campo('placa', 'Placa', 'Só veículos', ' autocapitalize="characters"') + '</div>' +
+    '<div class="grade2">' + campo('chassi', 'Chassi', 'Ex.: 1BM6125J…', ' autocapitalize="characters"') + campo('numero_serie', 'Nº de série', 'Ex.: 1984163', ' autocapitalize="characters"') + '</div>' +
     '<p class="peq" style="margin:0">Veículo, caminhão e moto usam km; as outras categorias usam horímetro (h). <span class="obrig">*</span> obrigatório</p><div id="fe-erro"></div>' +
     '<button class="btn" data-a="salvar-maq"' + (F.salvando ? ' disabled' : '') + '>' + (F.salvando ? 'Salvando…' : (!F.ativo ? 'Religar máquina' : (F.id ? 'Salvar alterações' : 'Incluir na frota'))) + '</button>' +
     (F.id && F.ativo ? '<button class="btn2" style="color:#A61B1B;border-color:#F1C4C4" data-a="tirar-maq">Desligar máquina</button>' : '') + '</main>';
@@ -1180,7 +1181,7 @@ function salvarMaq(ativo) {
   var novo = !F.id, devolveu = F.id && !F.ativo && ativo;
   F.salvando = true; render();
   api('POST', '/rest/v1/rpc/salvar_maquina', { dados: { id: F.id, patrimonio: F.patrimonio, nome: F.nome, categoria: cat, fazenda_id: F.fazenda_id,
-    nas_leituras: F.nas_leituras, ativo: ativo, marca: F.marca, modelo: F.modelo, ano: F.ano, placa: F.placa } })
+    nas_leituras: F.nas_leituras, ativo: ativo, marca: F.marca, modelo: F.modelo, ano: F.ano, placa: F.placa, chassi: F.chassi, numero_serie: F.numero_serie } })
     .then(function (r) {
       S.fe = null; FROTA.em = 0; HIST = {};
       return carregar().then(function () {
@@ -1638,7 +1639,10 @@ var NOVIDADES = [
   { v: 3, data: '2026-12-29', tipo: 'melhoria', itens: [
     { icone: '⏸️', titulo: 'Desligar e religar máquina', texto: 'Máquina desligada sai das listas, mas guarda tudo (fazenda, leituras, manutenções). Dá para religar quando quiser.', para: ['admin'] }
   ] },
-  { v: 4, data: '2026-12-29', tipo: 'correcao' }
+  { v: 4, data: '2026-12-29', tipo: 'correcao' },
+  { v: 5, data: '2026-12-29', tipo: 'melhoria', itens: [
+    { icone: '🔢', titulo: 'Chassi e número de série', texto: 'O cadastro da máquina agora tem campos para chassi e número de série.', para: ['admin'] }
+  ] }
 ];
 var NOV_ULTIMA = NOVIDADES[NOVIDADES.length - 1].v;
 var NOV_JA_LOGADO = !!(S.sessao && S.perfil);   // quem já usava o app antes desta atualização vê as novidades

@@ -1,6 +1,6 @@
 // Guarda as telas do app para abrir mesmo sem internet. Os dados vêm do servidor (não ficam aqui).
-var CACHE = 'manutencao-v19';
-var ARQUIVOS = ['./', 'index.html', 'style.css?v=12', 'app.js?v=18', 'manifest.json', 'logo-marca.png', 'manut-icone-192.png', 'manut-icone-512.png', 'manut-icone-180.png'];
+var CACHE = 'manutencao-v20';
+var ARQUIVOS = ['./', 'index.html', 'style.css?v=12', 'app.js?v=19', 'manifest.json', 'logo-marca.png', 'manut-icone-192.png', 'manut-icone-512.png', 'manut-icone-180.png'];
 
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(ARQUIVOS.map(function (u) { return new Request(u, { cache: 'reload' }); })); }).then(function () { return self.skipWaiting(); }));

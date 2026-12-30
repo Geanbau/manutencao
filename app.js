@@ -134,7 +134,7 @@ function entrar(usuario, senha) {
     });
 }
 function sair(silencioso) {
-  S.sessao = null; S.perfil = null; S.dados = null;
+  S.sessao = null; S.perfil = null; S.dados = null; S.rt = undefined; RELS = { lista: null, em: 0, carregando: false, erro: null };
   Object.keys(localStorage).forEach(function (k) { if (k.indexOf('bau_hist_') === 0) localStorage.removeItem(k); }); HIST = {};
   S.estdef = null; ['sessao', 'perfil', 'dados', 'estdef'].forEach(function (k) { localStorage.removeItem('bau_' + k); });
   try { sessionStorage.removeItem('bau_sessao'); } catch (e) {}
@@ -388,6 +388,10 @@ function render() {
   else if (t === 'frota-editar') html = admin() ? telaFrotaEditar() : telaMaquinas();
   else if (t === 'manutencoes') html = telaManutencoesGean();
   else if (t === 'compras') html = telaCompras();
+  else if (t === 'relatorios') html = podeRelatorio() ? telaRelatorios() : telaInicio();
+  else if (t === 'relatorio') html = podeRelatorio() ? telaRelatorioEditar() : telaInicio();
+  else if (t === 'relatorio-talhao') html = podeRelatorio() ? telaRelatorioTalhao() : telaInicio();
+  else if (t === 'relatorio-ver') html = podeRelatorio() ? telaRelatorioVer() : telaInicio();
   else if (t === 'compra') html = telaCompraNova();
   else if (t === 'compra-ver') html = telaCompraVer();
   else if (t === 'enviados') html = telaEnviados();
@@ -419,7 +423,7 @@ function menu(t) {
   abas.push(['mais', 'Mais', ICON.mais]);
   var pend = S.fila.length;
   return '<nav class="menu"><div class="menu-in">' + abas.map(function (a) {
-    var on = t === a[0] || t === 'escolher-' + a[0] || (a[0] === 'manutencoes' && (t === 'manutencao' || t === 'escolher-manutencao')) || (a[0] === 'mais' && ['maquinas', 'maquina', 'frota-editar', 'enviados', 'compras', 'compra', 'compra-ver'].indexOf(t) >= 0);
+    var on = t === a[0] || t === 'escolher-' + a[0] || (a[0] === 'manutencoes' && (t === 'manutencao' || t === 'escolher-manutencao')) || (a[0] === 'mais' && ['maquinas', 'maquina', 'frota-editar', 'enviados', 'compras', 'compra', 'compra-ver', 'relatorios', 'relatorio', 'relatorio-talhao', 'relatorio-ver'].indexOf(t) >= 0);
     return '<button class="aba' + (on ? ' on' : '') + '" data-a="aba" data-t="' + a[0] + '">' + a[2] +
       (a[0] === 'mais' && pend ? '<span class="badge">' + pend + '</span>' : '') + a[1] + '</button>';
   }).join('') + '</div></nav>';
@@ -780,6 +784,7 @@ function telaMais() {
   var opcoes = '';
   if (!soEstoque()) {
     opcoes += item('ver-novidades', '', '✨', 'Novidades do app', 'O que mudou na última atualização');
+    if (podeRelatorio()) opcoes += item('aba', ' data-t="relatorios"', '📝', 'Relatório técnico', 'Visita na lavoura: talhões, observações e fotos, em PDF');
     opcoes += item('aba', ' data-t="compras"', pequeno(ICON.carrinho), 'Solicitações de compra', admin() ? 'Pedidos de compra dos gerentes, com o PDF' : 'Pedir compra e ver os pedidos já feitos');
     opcoes += item('ver-maquinas', '', pequeno(ICON.trator), 'Máquinas e histórico', 'Lista das máquinas, manutenções e leituras de cada uma');
     opcoes += item('aba', ' data-t="enviados"', pequeno(ICON.lista), admin() ? 'Lançamentos dos gerentes' : 'Meus lançamentos',
@@ -1097,6 +1102,292 @@ function telaMaquinas() {
   }).join('') : '<div class="vazio">Nenhuma máquina encontrada.</div>') + '</section>' + tiradas + '</main>';
 }
 
+/* ---------- relatório técnico (visita na lavoura) ---------- */
+var RELS = { lista: null, em: 0, carregando: false, erro: null }, MAX_FOTOS_TALHAO = 6;
+var CULTURAS = ['Soja', 'Milho', 'Milho safrinha', 'Algodão', 'Feijão', 'Sorgo', 'Milheto', 'Arroz', 'Trigo', 'Braquiária', 'Pousio'];
+function podeRelatorio() { return S.perfil && (S.perfil.papel === 'admin' || S.perfil.papel === 'gerente'); }
+function chaveRt(k) { return k + '_' + ((S.sessao && S.sessao.uid) || ''); }
+function rasc() { if (S.rt === undefined) S.rt = ler(chaveRt('rt_rascunho')); return S.rt; }
+function gravarRasc() { grava(chaveRt('rt_rascunho'), S.rt || null); }
+function filaRt() { return ler(chaveRt('rt_fila')) || []; }
+function gravarFilaRt(f) { grava(chaveRt('rt_fila'), f); }
+function fazendasRelatorio() { return D().fazendas.filter(function (z) { return !/^(geral|administra)/i.test(z.nome); }).sort(function (a, b) { return (b.usa_app ? 1 : 0) - (a.usa_app ? 1 : 0) || a.id - b.id; }); }
+function numRt(r) { return r.numero ? 'Nº ' + String(r.numero).padStart(4, '0') : 'Nº —'; }
+function dataLonga(iso) { return iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : ''; }
+function novoRelatorio() {
+  S.rt = { id: uuid(), fazenda_id: admin() ? (S.fazSel || null) : S.perfil.fazenda_id, data: hojeISO(), talhoes: [], obs: '', salvo: false };
+  gravarRasc();
+}
+function talhaoVazio(t) { return !String(t.talhao || '').trim() && !String(t.obs || '').trim() && !String(t.cultura || '').trim() && !(t.fotos || []).length; }
+function carregarRelatorios(forcar) {
+  if (RELS.carregando || (!forcar && RELS.em && Date.now() - RELS.em < 30000)) return;
+  RELS.carregando = true; RELS.erro = null;
+  api('GET', '/rest/v1/relatorios_tecnicos?select=*&order=data.desc,numero.desc&limit=200')
+    .then(function (r) { RELS.lista = r; RELS.em = Date.now(); grava(chaveRt('rt_lista'), r); })
+    .catch(function (e) { RELS.erro = e.semInternet ? 'Sem internet: mostrando o que ficou guardado.' : e.message; if (!RELS.lista) RELS.lista = ler(chaveRt('rt_lista')) || []; })
+    .then(function () { RELS.carregando = false; if (/^relatorio/.test(tela())) render(); });
+}
+// fotos guardadas no celular (rascunho ou relatório esperando internet) ganham um endereço local para aparecer na tela
+var CARREGANDO_LOCAL = {};
+function mostrarFotosLocais(lista) {
+  var faltam = lista.filter(function (c) { return /^local\//.test(c) && !FOTOURL[c] && !CARREGANDO_LOCAL[c]; });
+  if (!faltam.length) return;
+  faltam.forEach(function (c) { CARREGANDO_LOCAL[c] = 1; });
+  Promise.all(faltam.map(function (c) {
+    return lerFotoDoCelular(c).then(function (b) { if (b) FOTOURL[c] = { url: URL.createObjectURL(b), em: Date.now() + 1e12 }; }).catch(function () {});
+  })).then(function () { if (/^relatorio/.test(tela())) render(); });
+}
+function urlFotoRt(c) { return FOTOURL[c] ? FOTOURL[c].url : null; }
+function miniaturas(fotos, tirar) {
+  if (!fotos || !fotos.length) return '';
+  var remotas = fotos.filter(function (c) { return !/^local\//.test(c); });
+  mostrarFotosLocais(fotos);
+  if (remotas.length) assinarFotos(remotas).then(function (ok) { if (ok && /^relatorio/.test(tela())) render(); }).catch(function () {});
+  var lista = esc(JSON.stringify(fotos));
+  return '<div class="fotos">' + fotos.map(function (c, k) {
+    var u = urlFotoRt(c);
+    return '<div class="foto"><button class="foto" style="width:100%;height:100%" data-a="ver-foto" data-k="' + k + '" data-lista="' + lista + '">' +
+      (u ? '<img src="' + u + '" alt="Foto ' + (k + 1) + '">' : '<span class="foto-ja">📷</span>') + '</button>' +
+      (tirar ? '<button class="foto-tirar" data-a="rt-foto-tirar" data-k="' + k + '" aria-label="Tirar foto">×</button>' : '') + '</div>';
+  }).join('') + '</div>';
+}
+function telaRelatorios() {
+  carregarRelatorios();
+  var R = rasc(), fila = filaRt(), idsFila = fila.map(function (r) { return r.id; });
+  var lista = (RELS.lista || []).filter(function (r) { return idsFila.indexOf(r.id) < 0; });
+  var linha = function (r, pend) {
+    var nomes = (r.talhoes || []).map(function (t) { return t.talhao; }).join(', ');
+    return '<button class="linha" data-a="rt-ver" data-id="' + r.id + '"><span class="meio">' +
+      '<span class="t1">' + (pend ? 'Relatório' : numRt(r)) + ' · ' + esc(curtoFaz(r.fazenda_id)) + '</span>' +
+      '<span class="t2">' + dataLonga(r.data) + ' · ' + esc(r.criado_por_nome || S.perfil.nome) + ' · ' + (r.talhoes || []).length + ((r.talhoes || []).length === 1 ? ' talhão' : ' talhões') + '</span>' +
+      '<span class="t2">' + esc(nomes) + '</span>' + (pend ? '<span class="t2" style="color:#A6450B;font-weight:600">' + (r.erro ? 'Não enviado: ' + esc(r.erro) : 'Guardado no celular · envia quando tiver internet') + '</span>' : '') +
+      '</span>' + ICON.seta + '</button>';
+  };
+  return barra('Relatórios técnicos', admin() ? 'todas as fazendas' : nomeFaz(S.perfil.fazenda_id)) + '<main>' +
+    (R ? '<div class="dica" style="display:flex;flex-direction:column;gap:8px"><span><b>Relatório em andamento</b> · ' + esc(R.fazenda_id ? curtoFaz(R.fazenda_id) : 'sem fazenda') + ' · ' + dataLonga(R.data) + ' · ' +
+        R.talhoes.length + (R.talhoes.length === 1 ? ' talhão' : ' talhões') + '</span><button class="btn" data-a="aba" data-t="relatorio">Continuar relatório</button></div>'
+      : '<button class="btn" data-a="rt-novo">+ Novo relatório técnico</button>') +
+    (RELS.erro ? '<div class="alerta-box">' + esc(RELS.erro) + '</div>' : '') +
+    '<section class="cartao">' + (fila.length || lista.length ? fila.map(function (r) { return linha(r, true); }).join('') + lista.map(function (r) { return linha(r, false); }).join('')
+      : '<div class="vazio">' + (RELS.carregando ? 'Carregando…' : 'Nenhum relatório ainda. Toque em “Novo relatório técnico” quando for rodar os talhões.') + '</div>') + '</section></main>';
+}
+function telaRelatorioEditar() {
+  var R = rasc(); if (!R) { novoRelatorio(); R = S.rt; }
+  var fazs = admin() ? '<div class="campo"><span class="lbl">Fazenda' + obrig() + '</span><div class="chips">' + fazendasRelatorio().map(function (z) {
+    return '<button class="chip' + (R.fazenda_id === z.id ? ' on' : '') + '" data-a="rt-faz" data-id="' + z.id + '">' + esc(curtoFaz(z.id)) + '</button>';
+  }).join('') + '</div></div>' : '';
+  var tals = R.talhoes.map(function (t, k) {
+    var sub = [t.cultura, t.estadio ? 'Estádio ' + t.estadio : ''].filter(Boolean).join(' · ');
+    return '<section class="cartao pad" style="gap:6px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span class="t1">' + esc(t.talhao || 'Talhão sem nome') + '</span>' +
+      '<button class="btn-mini" data-a="rt-talhao" data-k="' + k + '">✏️ Editar</button></div>' +
+      (sub ? '<span class="t2">' + esc(sub) + '</span>' : '') + (t.obs ? '<span class="t2" style="white-space:pre-wrap">' + esc(t.obs) + '</span>' : '') +
+      miniaturas(t.fotos, false) + '</section>';
+  }).join('');
+  return barra(R.salvo ? 'Editar relatório' : 'Relatório técnico', R.fazenda_id ? nomeFaz(R.fazenda_id) : 'escolha a fazenda') + '<main>' + fazs +
+    '<div class="campo"><label class="lbl" for="rt-data">Data' + obrig() + '</label><input class="inp" type="date" id="rt-data" data-in="rt" data-f="data" value="' + esc(R.data) + '"></div>' +
+    '<h2 style="font-size:15px;margin:4px 0 0">Talhões visitados (' + R.talhoes.length + ')</h2>' + tals +
+    '<button class="add" data-a="rt-talhao" data-k="novo">+ Adicionar talhão</button>' +
+    '<div class="campo"><label class="lbl" for="rt-obs">Considerações gerais (opcional)</label><textarea class="inp" id="rt-obs" rows="3" data-in="rt" data-f="obs" placeholder="Resumo da visita, recomendações para a fazenda…">' + esc(R.obs) + '</textarea></div>' +
+    '<p class="peq" style="margin:0">O relatório fica guardado no celular enquanto você preenche, mesmo sem internet ou se fechar o app.</p><div id="rt-erro"></div>' +
+    '<button class="btn" data-a="rt-finalizar">' + (R.salvo ? 'Salvar alterações' : 'Finalizar relatório') + '</button>' +
+    '<button class="btn2" style="color:#A61B1B;border-color:#F1C4C4" data-a="rt-descartar">' + (R.salvo ? 'Desistir da edição' : 'Descartar relatório') + '</button></main>';
+}
+function telaRelatorioTalhao() {
+  var R = rasc(), k = Number(paramHash('k'));
+  if (!R || !R.talhoes[k]) { setTimeout(function () { location.replace('#relatorio'); }, 0); return barra('Talhão', '') + '<main></main>'; }
+  var T = R.talhoes[k];
+  var campo = function (f, rotulo, ph, extra) {
+    return '<div class="campo"><label class="lbl" for="rtt-' + f + '">' + rotulo + '</label><input class="inp" id="rtt-' + f + '" data-in="rtt" data-f="' + f + '" value="' + esc(T[f] || '') + '" placeholder="' + esc(ph) + '"' + (extra || '') + '></div>';
+  };
+  return barra('Talhão', (R.fazenda_id ? curtoFaz(R.fazenda_id) + ' · ' : '') + dataLonga(R.data)) + '<main>' +
+    campo('talhao', 'Talhão' + obrig(), 'Ex.: Talhão 5 ou T-12') +
+    '<div class="grade2">' + campo('cultura', 'Cultura', 'Ex.: Soja', ' list="sug-culturas"') + campo('estadio', 'Estádio da planta', 'Ex.: V4, R5.1') + '</div>' +
+    '<datalist id="sug-culturas">' + CULTURAS.map(function (c) { return '<option value="' + esc(c) + '">'; }).join('') + '</datalist>' +
+    '<div class="campo"><label class="lbl" for="rtt-obs">Observações' + obrig() + '</label><textarea class="inp" id="rtt-obs" rows="6" data-in="rtt" data-f="obs" placeholder="Pragas, doenças, plantas daninhas, falhas de stand, umidade, recomendações…">' + esc(T.obs || '') + '</textarea></div>' +
+    '<section class="cartao pad"><div style="display:flex;justify-content:space-between;align-items:baseline"><h2 style="font-size:15px">Fotos do talhão</h2><span class="peq">até ' + MAX_FOTOS_TALHAO + '</span></div>' +
+    miniaturas(T.fotos, true) +
+    ((T.fotos || []).length < MAX_FOTOS_TALHAO ? '<label class="add" style="display:flex;align-items:center;justify-content:center;gap:8px">📷 ' + (S.rtPreparando ? 'Preparando foto…' : 'Adicionar fotos (câmera ou galeria)') +
+      '<input type="file" accept="image/*" multiple data-in="rt-fotos" style="display:none"></label>' : '') + '</section>' +
+    '<p class="peq" style="margin:0"><span class="obrig">*</span> obrigatório</p><div id="rtt-erro"></div>' +
+    '<button class="btn" data-a="rt-talhao-ok">Pronto</button>' +
+    '<button class="btn2" style="color:#A61B1B;border-color:#F1C4C4" data-a="rt-talhao-tirar" data-k="' + k + '">Tirar este talhão</button></main>';
+}
+function relatorioPorId(id) {
+  return filaRt().filter(function (r) { return r.id === id; })[0] || (RELS.lista || []).filter(function (r) { return r.id === id; })[0];
+}
+function telaRelatorioVer() {
+  var id = paramHash('id'), r = relatorioPorId(id), pend = filaRt().some(function (x) { return x.id === id; });
+  if (!r) { carregarRelatorios(true); return barra('Relatório técnico', '') + '<main><div class="vazio">' + (RELS.carregando ? 'Carregando…' : 'Relatório não encontrado.') + '</div></main>'; }
+  var podeEditar = admin() || r.criado_por === (S.sessao && S.sessao.uid) || pend;
+  return barra('Relatório ' + (pend ? '' : numRt(r)), curtoFaz(r.fazenda_id)) + '<main>' +
+    (paramHash('nova') ? '<div class="dica"><b>Relatório salvo ✓</b> Agora é só gerar o PDF e mandar pelo WhatsApp.</div>' : '') +
+    (pend ? '<div class="alerta-box">' + (r.erro ? 'Ainda não foi para o servidor: ' + esc(r.erro) : 'Guardado no celular. Vai para o servidor sozinho quando tiver internet. O PDF já pode ser gerado.') + '</div>' : '') +
+    '<section class="cartao pad"><span class="t1">' + esc(nomeFaz(r.fazenda_id)) + '</span><span class="t2">' + dataLonga(r.data) + ' · por ' + esc(r.criado_por_nome || S.perfil.nome) + ' · ' +
+      r.talhoes.length + (r.talhoes.length === 1 ? ' talhão' : ' talhões') + '</span></section>' +
+    r.talhoes.map(function (t) {
+      var sub = [t.cultura, t.estadio ? 'Estádio ' + t.estadio : ''].filter(Boolean).join(' · ');
+      return '<section class="cartao pad" style="gap:6px"><span class="t1">' + esc(t.talhao) + '</span>' + (sub ? '<span class="t2">' + esc(sub) + '</span>' : '') +
+        '<span style="font-size:14px;white-space:pre-wrap;line-height:1.45">' + esc(t.obs || '') + '</span>' + miniaturas(t.fotos, false) + '</section>';
+    }).join('') +
+    (r.observacao || r.obs ? '<section class="cartao pad"><span class="t1">Considerações gerais</span><span style="font-size:14px;white-space:pre-wrap;line-height:1.45">' + esc(r.observacao || r.obs) + '</span></section>' : '') +
+    '<button class="btn" data-a="rt-pdf" data-id="' + r.id + '">' + ICON.zap.replace('width="15" height="15"', 'width="18" height="18"') + ' Gerar PDF e enviar (WhatsApp)</button>' +
+    (podeEditar ? '<button class="btn2" data-a="rt-editar" data-id="' + r.id + '">✏️ Editar relatório</button>' : '') + '</main>';
+}
+function finalizarRelatorio() {
+  var R = rasc(), erros = [];
+  R.talhoes = R.talhoes.filter(function (t) { return !talhaoVazio(t); });
+  if (!R.fazenda_id) erros.push('Escolha a fazenda.');
+  if (!R.data) erros.push('Informe a data.');
+  if (!R.talhoes.length) erros.push('Adicione pelo menos um talhão.');
+  R.talhoes.forEach(function (t, k) {
+    if (!String(t.talhao || '').trim()) erros.push('Talhão ' + (k + 1) + ': escreva o nome do talhão.');
+    if (!String(t.obs || '').trim()) erros.push((t.talhao || 'Talhão ' + (k + 1)) + ': escreva as observações.');
+  });
+  gravarRasc();
+  if (erros.length) { render(); var box = document.getElementById('rt-erro'); if (box) { box.innerHTML = '<div class="erro-box">' + erros.map(esc).join('<br>') + '</div>'; box.scrollIntoView({ behavior: 'smooth', block: 'center' }); } return; }
+  var r = JSON.parse(JSON.stringify(R));
+  r.criado_por_nome = r.criado_por_nome || S.perfil.nome; r.observacao = String(r.obs || '').trim() || null;
+  var fila = filaRt().filter(function (x) { return x.id !== r.id; }); fila.push(r); gravarFilaRt(fila);
+  if (RELS.lista) RELS.lista = RELS.lista.filter(function (x) { return x.id !== r.id; });
+  S.rt = null; gravarRasc();
+  location.replace('#relatorio-ver?id=' + r.id + '&nova=1');
+  enviarRelatorios().then(function (n) { if (n) carregarRelatorios(true); }).catch(function () {});
+}
+// manda para o servidor os relatórios finalizados (fotos primeiro); sem internet, ficam guardados
+var enviandoRt = false;
+function enviarRelatorios() {
+  var fila = filaRt();
+  if (enviandoRt || !fila.length || !S.sessao) return Promise.resolve(0);
+  enviandoRt = true; var n = 0;
+  return fila.reduce(function (p, r0) {
+    return p.then(function () {
+      var r = JSON.parse(JSON.stringify(r0)), locais = [];
+      r.talhoes.forEach(function (t) {
+        t.fotos = (t.fotos || []).map(function (c) {
+          if (!/^local\//.test(c)) return c;
+          var fim = r.fazenda_id + '/rt-' + r.id + '/' + c.split('/').pop(); locais.push([c, fim]); return fim;
+        });
+      });
+      return locais.reduce(function (q, par) {
+        return q.then(function () { return lerFotoDoCelular(par[0]).then(function (b) { if (b) return enviarFoto(par[1], b); }); });
+      }, Promise.resolve()).then(function () {
+        var corpo = { fazenda_id: r.fazenda_id, data: r.data, observacao: r.observacao || null,
+          talhoes: r.talhoes.map(function (t) { return { talhao: String(t.talhao).trim(), cultura: String(t.cultura || '').trim(), estadio: String(t.estadio || '').trim(), obs: String(t.obs || '').trim(), fotos: t.fotos }; }) };
+        if (r.salvo) return api('PATCH', '/rest/v1/relatorios_tecnicos?id=eq.' + r.id, corpo, 'return=minimal');
+        corpo.id = r.id;
+        return api('POST', '/rest/v1/relatorios_tecnicos', corpo, 'resolution=ignore-duplicates,return=minimal');
+      }).then(function () {
+        n++; gravarFilaRt(filaRt().filter(function (x) { return x.id !== r.id; }));
+        locais.forEach(function (par) { if (FOTOURL[par[0]]) FOTOURL[par[1]] = FOTOURL[par[0]]; apagarFotoDoCelular(par[0]); });
+      }).catch(function (e) {
+        if (e.semInternet) throw e;
+        gravarFilaRt(filaRt().map(function (x) { if (x.id === r.id) x.erro = e.message; return x; }));
+      });
+    });
+  }, Promise.resolve())
+    .then(function () { enviandoRt = false; return n; }, function (e) { enviandoRt = false; if (n) return n; throw e; });
+}
+// ---- PDF do relatório
+function fotoParaPdf(c) {
+  var pegar = /^local\//.test(c) ? lerFotoDoCelular(c)
+    : assinarFotos([c]).then(function () { if (!FOTOURL[c]) throw new Error('sem foto'); return fetch(FOTOURL[c].url).then(function (r) { if (!r.ok) throw new Error('sem foto'); return r.blob(); }); });
+  return pegar.then(function (b) {
+    if (!b) return null;
+    return (window.createImageBitmap ? createImageBitmap(b) : new Promise(function (ok, erro) { var i = new Image(); i.onload = function () { ok(i); }; i.onerror = erro; i.src = URL.createObjectURL(b); }))
+      .then(function (img) {
+        var w = img.width || img.naturalWidth, h = img.height || img.naturalHeight, f = Math.min(1, 1100 / Math.max(w, h)), cv = document.createElement('canvas');
+        cv.width = Math.round(w * f); cv.height = Math.round(h * f); cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+        return { data: cv.toDataURL('image/jpeg', 0.72), w: cv.width, h: cv.height };
+      });
+  }).catch(function () { return null; });
+}
+function gerarPdfRelatorio(r) {
+  var todas = []; r.talhoes.forEach(function (t) { todas = todas.concat(t.fotos || []); });
+  return prepararPdf().then(function (logo) {
+    return todas.reduce(function (p, c) { return p.then(function (m) { return fotoParaPdf(c).then(function (x) { m[c] = x; return m; }); }); }, Promise.resolve({}))
+      .then(function (IMG) {
+        var doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' }), L = 15, W = 180, FIM = 278, y = 15;
+        var verde = [30, 107, 58], azul = [22, 35, 74], cinza = [91, 102, 117], texto = [31, 41, 51];
+        var cabecalho = function () {
+          if (logo) doc.addImage(logo, 'PNG', L, y - 2, 16, 16);
+          doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.setTextColor.apply(doc, azul); doc.text('Baú Agrícola', L + 20, y + 5);
+          doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor.apply(doc, cinza); doc.text('Relatório técnico de campo', L + 20, y + 11);
+          if (r.numero) { doc.setFont('helvetica', 'bold'); doc.setFontSize(14); doc.setTextColor.apply(doc, verde); doc.text(numRt(r), L + W, y + 5, { align: 'right' }); }
+          y += 20; doc.setDrawColor(213, 218, 225); doc.line(L, y, L + W, y); y += 7;
+        };
+        var cabe = function (alt) { if (y + alt > FIM) { doc.addPage(); y = 18; } };
+        cabecalho();
+        var info = [['Fazenda', nomeFaz(r.fazenda_id)], ['Data da visita', dataLonga(r.data)], ['Responsável', r.criado_por_nome || S.perfil.nome], ['Talhões', String(r.talhoes.length)]];
+        var larg = [62, 36, 52, 30], x = L;
+        info.forEach(function (par, k) {
+          doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor.apply(doc, cinza); doc.text(par[0].toUpperCase(), x, y);
+          doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5); doc.setTextColor.apply(doc, texto); doc.text(doc.splitTextToSize(String(par[1]), larg[k] - 3), x, y + 5.5);
+          x += larg[k];
+        });
+        y += 15;
+        r.talhoes.forEach(function (t, k) {
+          var obs = doc.splitTextToSize(String(t.obs || ''), W - 8);
+          cabe(22 + Math.min(obs.length, 6) * 5);
+          doc.setFillColor(238, 244, 240); doc.roundedRect(L, y, W, 10, 2, 2, 'F');
+          doc.setFont('helvetica', 'bold'); doc.setFontSize(11.5); doc.setTextColor.apply(doc, verde); doc.text((k + 1) + '. ' + String(t.talhao), L + 4, y + 6.7);
+          var sub = [t.cultura ? 'Cultura: ' + t.cultura : '', t.estadio ? 'Estádio: ' + t.estadio : ''].filter(Boolean).join('   ·   ');
+          if (sub) { doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor.apply(doc, texto); doc.text(sub, L + W - 4, y + 6.7, { align: 'right' }); }
+          y += 16;
+          doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor.apply(doc, cinza); doc.text('OBSERVAÇÕES', L + 4, y); y += 5;
+          doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5); doc.setTextColor.apply(doc, texto);
+          obs.forEach(function (lin) { cabe(6); doc.text(lin, L + 4, y); y += 5; });
+          y += 3;
+          var fotos = (t.fotos || []).map(function (c) { return IMG[c]; }).filter(Boolean), CW = (W - 6) / 2, MAXH = 68;
+          for (var i = 0; i < fotos.length; i += 2) {
+            var par = fotos.slice(i, i + 2), dims = par.map(function (f) { var w = CW, h = w * f.h / f.w; if (h > MAXH) { h = MAXH; w = h * f.w / f.h; } return [w, h]; });
+            var alt = Math.max.apply(null, dims.map(function (d) { return d[1]; }));
+            cabe(alt + 4);
+            par.forEach(function (f, j) { var x0 = L + j * (CW + 6) + (CW - dims[j][0]) / 2; doc.addImage(f.data, 'JPEG', x0, y, dims[j][0], dims[j][1]); });
+            y += alt + 5;
+          }
+          y += 5;
+        });
+        if (r.observacao || r.obs) {
+          var ger = doc.splitTextToSize(String(r.observacao || r.obs), W - 8);
+          cabe(16); doc.setFont('helvetica', 'bold'); doc.setFontSize(11.5); doc.setTextColor.apply(doc, azul); doc.text('Considerações gerais', L, y); y += 6;
+          doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5); doc.setTextColor.apply(doc, texto);
+          ger.forEach(function (lin) { cabe(6); doc.text(lin, L, y); y += 5; });
+          y += 4;
+        }
+        cabe(30); y = Math.max(y + 16, Math.min(FIM - 8, y + 16));
+        doc.setDrawColor(150, 150, 150); doc.line(L, y, L + 80, y);
+        doc.setFontSize(9); doc.setTextColor.apply(doc, cinza); doc.text((r.criado_por_nome || S.perfil.nome) + ' · Responsável pela visita', L, y + 4.5);
+        var total = doc.getNumberOfPages(), quando = new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+        for (var pg = 1; pg <= total; pg++) {
+          doc.setPage(pg); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor.apply(doc, cinza);
+          doc.text('Relatório técnico · ' + curtoFaz(r.fazenda_id) + ' · ' + dataLonga(r.data) + ' · gerado pelo app Baú Agrícola em ' + quando, L, 290);
+          doc.text('Página ' + pg + ' de ' + total, L + W, 290, { align: 'right' });
+        }
+        var nome = 'Relatorio_tecnico_' + (r.numero ? String(r.numero).padStart(4, '0') + '_' : '') + curtoFaz(r.fazenda_id).replace(/[^A-Za-z0-9]+/g, '') + '_' + dataLonga(r.data).replace(/\//g, '-') + '.pdf';
+        return { doc: doc, nome: nome, faltou: todas.length - Object.keys(IMG).filter(function (c) { return IMG[c]; }).length };
+      });
+  });
+}
+function compartilharPdfGerado(g, titulo) {
+  if (window.AppBau && window.AppBau.compartilharPdf) { window.AppBau.compartilharPdf(g.doc.output('datauristring').split(',')[1], g.nome); return Promise.resolve(); }
+  var blob = g.doc.output('blob'), arq = null;
+  try { arq = new File([blob], g.nome, { type: 'application/pdf' }); } catch (e) {}
+  if (arq && navigator.canShare && navigator.canShare({ files: [arq] })) {
+    return navigator.share({ files: [arq], title: titulo }).catch(function (e) { if (e && e.name !== 'AbortError') throw e; });
+  }
+  var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = g.nome; document.body.appendChild(a); a.click();
+  setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  aviso('PDF baixado: ' + g.nome, 5000); return Promise.resolve();
+}
+function pdfRelatorio(r, btn) {
+  var txt = btn.innerHTML; btn.disabled = true; btn.textContent = 'Montando o PDF com as fotos…';
+  gerarPdfRelatorio(r).then(function (g) {
+    if (g.faltou) aviso(g.faltou + ' foto(s) não entraram no PDF (sem internet para baixar).', 6000);
+    return compartilharPdfGerado(g, 'Relatório técnico ' + curtoFaz(r.fazenda_id) + ' ' + dataLonga(r.data));
+  }).catch(function (e) { aviso(e.message || 'Não consegui gerar o PDF.', 6000); })
+    .then(function () { btn.disabled = false; btn.innerHTML = txt; });
+}
+
 /* ---------- cadastro da frota (só administrador) ---------- */
 var FROTA = { lista: null, em: 0, carregando: false, erro: null };
 function carregarFrota(forcar) {
@@ -1349,6 +1640,11 @@ function folha() {
     corpo = '<p style="margin:0;font-size:15px;line-height:1.45">Sair da conta de <b>' + esc(S.perfil ? S.perfil.nome : '') + '</b> neste celular? Depois é só entrar com outro usuário.</p>' +
       (S.fila.length ? '<div class="erro-box"><b>Atenção:</b> ' + S.fila.length + ' lançamento(s) ainda não foram enviados (falta internet). Se sair agora, eles vão junto com a próxima pessoa que entrar. Melhor enviar antes.</div>' : '') +
       '<button class="btn" style="background:#A61B1B" data-a="sair-ok">Sair</button><button class="btn2" data-a="fecha">Cancelar</button>';
+  } else if (f.tipo === 'rt-descartar') {
+    var ed = S.rt && S.rt.salvo;
+    titulo = ed ? 'Desistir da edição' : 'Descartar relatório';
+    corpo = '<p style="margin:0;font-size:15px;line-height:1.45">' + (ed ? 'As mudanças feitas agora são perdidas. O relatório salvo continua como estava.' : 'O relatório em andamento e as fotos dele serão apagados deste celular.') + '</p>' +
+      '<button class="btn" style="background:#A61B1B" data-a="rt-descartar-ok">' + (ed ? 'Desistir' : 'Descartar') + '</button><button class="btn2" data-a="fecha">Voltar</button>';
   } else if (f.tipo === 'tirar-maq') {
     titulo = 'Desligar ' + (S.fe ? S.fe.patrimonio : '');
     corpo = '<p style="margin:0;font-size:15px;line-height:1.45">Ela sai das listas, das leituras e dos avisos de manutenção. <b>Nada é apagado:</b> cadastro, fazenda, leituras, manutenções e fotos ficam guardados. Para religar, é só ir em Máquinas → Máquinas desligadas.</p>' +
@@ -1410,10 +1706,11 @@ var A = {
     }
     if (t === 'enviados') S.filtroMaq = null;
     if (t === 'compras') carregarCompras(true);
+    if (t === 'relatorios') carregarRelatorios(true);
     ir(t);
   },
   voltar: function () { if (history.length > 1) history.back(); else ir('inicio'); },
-  atualizar: function () { aviso('Atualizando…', 1500); if (['compras', 'compra-ver'].indexOf(tela()) >= 0) carregarCompras(true); if (tela() === 'manutencoes') carregarManutencoesGean(true); if (tela() === 'maquina') carregarHistorico(Number(paramHash('id')), true); if (tela() === 'maquinas') carregarFrota(true); sincronizarTudo(true); },
+  atualizar: function () { aviso('Atualizando…', 1500); if (['compras', 'compra-ver'].indexOf(tela()) >= 0) carregarCompras(true); if (tela() === 'manutencoes') carregarManutencoesGean(true); if (tela() === 'maquina') carregarHistorico(Number(paramHash('id')), true); if (tela() === 'maquinas') carregarFrota(true); if (tela() === 'relatorios') carregarRelatorios(true); sincronizarTudo(true); },
   sair: function () { S.folha = { tipo: 'sair' }; render(); },
   cobranca: function (el) { S.folha = { tipo: 'cobranca', id: Number(el.dataset.id) }; render(); },
   'cobranca-ok': function (el) {
@@ -1462,6 +1759,47 @@ var A = {
   historico: function (el) { S.folha = null; S.filtroHist = 'tudo'; S.histMais = false; abrirHistorico(Number(el.dataset.id)); },
   'filtro-hist': function (el) { S.filtroHist = el.dataset.f; S.histMais = false; render(); },
   'hist-mais': function () { S.histMais = true; render(); },
+  'rt-novo': function () { novoRelatorio(); ir('relatorio'); },
+  'rt-faz': function (el) { S.rt.fazenda_id = Number(el.dataset.id); gravarRasc(); render(); },
+  'rt-talhao': function (el) {
+    var R = rasc(), k = el.dataset.k;
+    if (k === 'novo') { R.talhoes.push({ talhao: '', cultura: (R.talhoes.length ? R.talhoes[R.talhoes.length - 1].cultura : ''), estadio: '', obs: '', fotos: [] }); k = R.talhoes.length - 1; gravarRasc(); }
+    ir('relatorio-talhao?k=' + k);
+  },
+  'rt-talhao-ok': function () {
+    var R = rasc(), T = R.talhoes[Number(paramHash('k'))], erros = [];
+    if (!String(T.talhao || '').trim()) erros.push('Escreva o nome do talhão.');
+    if (!String(T.obs || '').trim()) erros.push('Escreva as observações.');
+    if (erros.length) { var b = document.getElementById('rtt-erro'); if (b) { b.innerHTML = '<div class="erro-box">' + erros.join('<br>') + '</div>'; b.scrollIntoView({ behavior: 'smooth', block: 'center' }); } return; }
+    gravarRasc(); history.back();
+  },
+  'rt-talhao-tirar': function (el) {
+    var R = rasc(), T = R.talhoes.splice(Number(el.dataset.k), 1)[0];
+    (T && T.fotos || []).forEach(function (c) { if (/^local\//.test(c)) apagarFotoDoCelular(c); });
+    gravarRasc(); history.back();
+  },
+  'rt-foto-tirar': function (el) {
+    var T = rasc().talhoes[Number(paramHash('k'))], c = T.fotos.splice(Number(el.dataset.k), 1)[0];
+    if (/^local\//.test(c)) apagarFotoDoCelular(c);
+    gravarRasc(); render();
+  },
+  'rt-finalizar': function () { finalizarRelatorio(); },
+  'rt-descartar': function () { S.folha = { tipo: 'rt-descartar' }; render(); },
+  'rt-descartar-ok': function () {
+    var R = rasc(); S.folha = null;
+    if (R) R.talhoes.forEach(function (t) { (t.fotos || []).forEach(function (c) { if (/^local\//.test(c)) apagarFotoDoCelular(c); }); });
+    S.rt = null; gravarRasc(); location.replace('#relatorios');
+  },
+  'rt-ver': function (el) { ir('relatorio-ver?id=' + el.dataset.id); },
+  'rt-pdf': function (el) { var r = relatorioPorId(el.dataset.id); if (r) pdfRelatorio(r, el); },
+  'rt-editar': function (el) {
+    var R = rasc(), r = relatorioPorId(el.dataset.id);
+    if (R && R.id !== r.id) { aviso('Termine ou descarte o relatório em andamento antes de editar outro.', 5000); return; }
+    var pend = filaRt().some(function (x) { return x.id === r.id; });
+    S.rt = JSON.parse(JSON.stringify(r)); S.rt.obs = r.observacao || r.obs || ''; S.rt.salvo = pend ? !!r.salvo : true; delete S.rt.erro;
+    if (pend) gravarFilaRt(filaRt().filter(function (x) { return x.id !== r.id; }));
+    gravarRasc(); location.replace('#relatorio');
+  },
   'frota-nova': function () { S.fe = null; abrirEdicaoMaq(null); location.hash = 'frota-editar'; },
   'frota-editar': function (el) { S.fe = null; location.hash = 'frota-editar?id=' + el.dataset.id; },
   'fe-faz': function (el) { S.fe.fazenda_id = Number(el.dataset.id); render(); },
@@ -1538,6 +1876,8 @@ document.addEventListener('input', function (ev) {
   else if (t === 'qtd') { var q = numero(el.value); if (q != null && !isNaN(q)) S.man.insumos[Number(el.dataset.k)].qtd = q; }
   else if (t === 'hm-busca') { S.hmBusca = el.value; S.hmMais = false; render(); pedirFotosVisiveis(); var hb = document.querySelector('[data-in="hm-busca"]'); if (hb) { hb.focus(); hb.setSelectionRange(hb.value.length, hb.value.length); } }
   else if (t === 'compra') { S.compra[el.dataset.f] = el.value; }
+  else if (t === 'rt' && S.rt) { S.rt[el.dataset.f] = el.value; gravarRasc(); }
+  else if (t === 'rtt' && S.rt) { var tt = S.rt.talhoes[Number(paramHash('k'))]; if (tt) { tt[el.dataset.f] = el.value; gravarRasc(); } }
   else if (t === 'fe' && S.fe) { S.fe[el.dataset.f] = el.value; if (el.dataset.f === 'categoria') render(); }
   else if (t === 'compra-item') { S.compra.itens[Number(el.dataset.k)][el.dataset.f] = el.value; }
   else if (t === 'busca') { S.folha.busca = el.value; render(); reabrirBusca(); }
@@ -1552,6 +1892,22 @@ function checarLeituraMan() {
 document.addEventListener('change', function (ev) {
   var el0 = ev.target;
   if (el0.dataset && el0.dataset.in === 'compra-item' && S.compra) { S.compra.itens[Number(el0.dataset.k)][el0.dataset.f] = el0.value; return; }
+  if (el0.dataset && el0.dataset.in === 'rt-fotos' && S.rt) {
+    var R = S.rt, T = R.talhoes[Number(paramHash('k'))]; if (!T) return;
+    var novas = Array.prototype.slice.call(el0.files || []).slice(0, MAX_FOTOS_TALHAO - T.fotos.length); if (!novas.length) return;
+    S.rtPreparando = true; render();
+    novas.reduce(function (p, a) {
+      return p.then(function () {
+        return comprimirFoto(a).then(function (b) {
+          var c = 'local/rt-' + R.id + '/' + uuid().slice(0, 8) + '.jpg';
+          return guardarFotoNoCelular(c, b).then(function () { FOTOURL[c] = { url: URL.createObjectURL(b), em: Date.now() + 1e12 }; T.fotos.push(c); gravarRasc(); });
+        });
+      });
+    }, Promise.resolve())
+      .catch(function (e) { aviso(e.message || 'Não consegui guardar a foto.', 5000); })
+      .then(function () { S.rtPreparando = false; if (tela() === 'relatorio-talhao') render(); });
+    return;
+  }
   var el = ev.target; if (!el.dataset || el.dataset.in !== 'fotos' || !S.man) return;
   var arqs = Array.prototype.slice.call(el.files || []).slice(0, MAX_FOTOS - S.man.fotos.length);
   if (!arqs.length) return;
@@ -1584,9 +1940,10 @@ function sincronizarTudo(forcar) {
   if (!forcar && Date.now() - ultimaAtualizacao < 20000) return Promise.resolve();
   ultimaAtualizacao = Date.now();
   return enviarFila()
-    .then(function (n) { if (n) aviso(n + ' lançamento(s) guardado(s) foram enviados ✓'); return carregar(); })
+    .then(function (n) { if (n) aviso(n + ' lançamento(s) guardado(s) foram enviados ✓'); return enviarRelatorios().catch(function () { return 0; }); })
+    .then(function (n) { if (n) { aviso(n + ' relatório(s) técnico(s) enviado(s) ✓'); carregarRelatorios(true); } return carregar(); })
     .catch(function (e) { if (!e.semInternet && e.status !== 401) aviso('Erro: ' + e.message, 5000); })
-    .then(function () { var foco = document.activeElement; if (!document.querySelector('.folha') && tela() !== 'leituras' && tela() !== 'manutencao' && !(foco && foco.dataset && foco.dataset.in === 'busca-est')) render(); else atualizarTopo(); });
+    .then(function () { var foco = document.activeElement; if (!document.querySelector('.folha') && tela() !== 'leituras' && tela() !== 'manutencao' && !/^relatorio(-talhao)?$/.test(tela()) && !(foco && foco.dataset && foco.dataset.in === 'busca-est')) render(); else atualizarTopo(); });
 }
 function atualizarTopo() { document.querySelectorAll('.online').forEach(function (el) { var d = document.createElement('div'); d.innerHTML = topoOnline(); el.replaceWith(d.firstChild); }); }
 window.addEventListener('online', function () { S.online = true; sincronizarTudo(true); });
@@ -1642,6 +1999,9 @@ var NOVIDADES = [
   { v: 4, data: '2026-12-29', tipo: 'correcao' },
   { v: 5, data: '2026-12-29', tipo: 'melhoria', itens: [
     { icone: '🔢', titulo: 'Chassi e número de série', texto: 'O cadastro da máquina agora tem campos para chassi e número de série.', para: ['admin'] }
+  ] },
+  { v: 6, data: '2026-12-30', tipo: 'melhoria', itens: [
+    { icone: '📝', titulo: 'Relatório técnico', texto: 'Em Mais → Relatório técnico: anote cada talhão visitado com cultura, estádio, observações e fotos, e mande o PDF pelo WhatsApp.', para: ['admin', 'gerente'] }
   ] }
 ];
 var NOV_ULTIMA = NOVIDADES[NOVIDADES.length - 1].v;

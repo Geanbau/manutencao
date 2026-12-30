@@ -1539,7 +1539,8 @@ function telaHistorico() {
   var itens = lista.slice(0, mostrar).map(itemHistorico).join('');
   var vazio = h.carregando && !h.linhas ? 'Carregando o histórico…' : (h.linhas || pend.length ? 'Nada aqui.' : 'Ainda sem histórico desta máquina.');
   return barra(m.patrimonio + ' · ' + nomeMaq(m), nomeFaz(m.fazenda_atual_id) || 'sem fazenda') + '<main>' +
-    (admin() ? '<button class="btn-mini" style="align-self:flex-start" data-a="frota-editar" data-id="' + id + '">✏️ Editar cadastro e fazenda</button>' : '') + resumo +
+    (admin() ? (carregarFrota(), '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn-mini" data-a="frota-editar" data-id="' + id + '">✏️ Editar cadastro e fazenda</button>' +
+      '<button class="btn-mini" style="color:#A61B1B;background:#FBEDED" data-a="desligar-direto" data-id="' + id + '">⏸️ Desligar máquina</button></div>') : '') + resumo +
     '<button class="btn" data-a="man-maq" data-id="' + id + '">Lançar manutenção desta máquina</button>' +
     (h.erro ? '<div class="alerta-box">' + esc(h.erro) + '</div>' : '') + chips +
     '<section class="cartao">' + (itens || '<div class="vazio">' + vazio + '</div>') + '</section>' +
@@ -1802,6 +1803,14 @@ var A = {
   },
   'frota-nova': function () { S.fe = null; abrirEdicaoMaq(null); location.hash = 'frota-editar'; },
   'frota-editar': function (el) { S.fe = null; location.hash = 'frota-editar?id=' + el.dataset.id; },
+  'desligar-direto': function (el) {
+    var id = Number(el.dataset.id);
+    var abrir = function () { abrirEdicaoMaq(id); location.hash = 'frota-editar?id=' + id; setTimeout(function () { S.folha = { tipo: 'tirar-maq' }; render(); }, 60); };
+    if (cadastroMaq(id)) { abrir(); return; }
+    el.disabled = true; el.textContent = 'Carregando…'; FROTA.em = 0; carregarFrota(true);
+    var tentar = function (n) { if (cadastroMaq(id)) abrir(); else if (n > 0) setTimeout(function () { tentar(n - 1); }, 300); else aviso('Sem internet agora. Tente de novo.', 4000); };
+    tentar(20);
+  },
   'fe-faz': function (el) { S.fe.fazenda_id = Number(el.dataset.id); render(); },
   'fe-leit': function () { S.fe.nas_leituras = !S.fe.nas_leituras; render(); },
   'salvar-maq': function () { salvarMaq(true); },
@@ -2002,6 +2011,9 @@ var NOVIDADES = [
   ] },
   { v: 6, data: '2026-12-30', tipo: 'melhoria', itens: [
     { icone: '📝', titulo: 'Relatório técnico', texto: 'Em Mais → Relatório técnico: anote cada talhão visitado com cultura, estádio, observações e fotos, e mande o PDF pelo WhatsApp.', para: ['admin', 'gerente'] }
+  ] },
+  { v: 7, data: '2026-12-30', tipo: 'melhoria', itens: [
+    { icone: '⏸️', titulo: 'Desligar mais fácil', texto: 'Na tela da máquina agora tem o botão “Desligar máquina”, ao lado de “Editar cadastro”.', para: ['admin'] }
   ] }
 ];
 var NOV_ULTIMA = NOVIDADES[NOVIDADES.length - 1].v;

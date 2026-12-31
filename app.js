@@ -134,7 +134,7 @@ function entrar(usuario, senha) {
     });
 }
 function sair(silencioso) {
-  S.sessao = null; S.perfil = null; S.dados = null; S.rt = undefined; RELS = { lista: null, em: 0, carregando: false, erro: null };
+  S.sessao = null; S.perfil = null; S.dados = null; S.rt = undefined; TRANSF = {}; S.transfSemPerm = false; S.trBusca = ''; RELS = { lista: null, em: 0, carregando: false, erro: null };
   Object.keys(localStorage).forEach(function (k) { if (k.indexOf('bau_hist_') === 0) localStorage.removeItem(k); }); HIST = {};
   S.estdef = null; ['sessao', 'perfil', 'dados', 'estdef'].forEach(function (k) { localStorage.removeItem('bau_' + k); });
   try { sessionStorage.removeItem('bau_sessao'); } catch (e) {}
@@ -376,8 +376,10 @@ function render() {
   var app = document.getElementById('app');
   if (!S.sessao || !S.perfil) { app.innerHTML = telaLogin(); return; }
   var t = tela(), html;
-  if (soEstoque() && t !== 'mais') t = 'estoque';
+  if (soEstoque() && ['mais', 'est-produto', 'transferencias'].indexOf(t) < 0) t = 'estoque';
   if (t === 'estoque') { app.innerHTML = telaEstoque() + menu(t) + folha(); return; }
+  if (t === 'est-produto') { app.innerHTML = telaEstProduto() + menu(t) + folha(); return; }
+  if (t === 'transferencias') { app.innerHTML = telaTransferencias() + menu(t) + folha(); return; }
   if (t === 'mais') { app.innerHTML = telaMais() + menu(t) + folha(); return; }
   if (t === 'manutencao' && !S.man) novaManutencao();
   if (admin() && (t === 'leituras' || t === 'manutencao') && !formFazenda(t)) t = 'escolher-' + t;
@@ -423,7 +425,7 @@ function menu(t) {
   abas.push(['mais', 'Mais', ICON.mais]);
   var pend = S.fila.length;
   return '<nav class="menu"><div class="menu-in">' + abas.map(function (a) {
-    var on = t === a[0] || t === 'escolher-' + a[0] || (a[0] === 'manutencoes' && (t === 'manutencao' || t === 'escolher-manutencao')) || (a[0] === 'mais' && ['maquinas', 'maquina', 'frota-editar', 'enviados', 'compras', 'compra', 'compra-ver', 'relatorios', 'relatorio', 'relatorio-talhao', 'relatorio-ver'].indexOf(t) >= 0);
+    var on = t === a[0] || t === 'escolher-' + a[0] || (a[0] === 'manutencoes' && (t === 'manutencao' || t === 'escolher-manutencao')) || (a[0] === 'estoque' && (t === 'est-produto' || t === 'transferencias')) || (a[0] === 'mais' && ['maquinas', 'maquina', 'frota-editar', 'enviados', 'compras', 'compra', 'compra-ver', 'relatorios', 'relatorio', 'relatorio-talhao', 'relatorio-ver'].indexOf(t) >= 0);
     return '<button class="aba' + (on ? ' on' : '') + '" data-a="aba" data-t="' + a[0] + '">' + a[2] +
       (a[0] === 'mais' && pend ? '<span class="badge">' + pend + '</span>' : '') + a[1] + '</button>';
   }).join('') + '</div></nav>';
@@ -703,6 +705,66 @@ function salvarManutencao() {
 }
 
 /* ---------- máquinas ---------- */
+/* ---------- transferências de defensivos (Gerente Rural) ---------- */
+var TRANSF = {};
+function carregarTransf(chave, forcar) {
+  var c = TRANSF[chave] || (TRANSF[chave] = { lista: null, em: 0, carregando: false, erro: null });
+  if (S.transfSemPerm || c.carregando || (!forcar && c.em && Date.now() - c.em < 60000)) return c;
+  c.carregando = true; c.erro = null;
+  api('POST', '/rest/v1/rpc/transferencias_defensivos', { p_produto: chave === '*' ? null : chave, p_dias: 90 })
+    .then(function (r) { c.lista = Array.isArray(r) ? r : []; c.em = Date.now(); })
+    .catch(function (e) {
+      if (/sem permiss/i.test(e.message || '')) S.transfSemPerm = true;
+      else c.erro = e.semInternet ? 'Sem internet agora. Toque em "Online" para tentar de novo.' : e.message;
+    })
+    .then(function () { c.carregando = false; if (['est-produto', 'transferencias', 'estoque'].indexOf(tela()) >= 0 || soEstoque()) render(); });
+  return c;
+}
+function qtdTr(q) { return q == null || q === '' ? '—' : Number(q).toLocaleString('pt-BR', { maximumFractionDigits: 3 }); }
+function ddmm(d) { var p = String(d || '').slice(0, 10).split('-'); return p.length === 3 ? p[2] + '/' + p[1] : String(d || ''); }
+function linhaTransf(t, comProduto) {
+  var obs = String(t.observacao || '').trim();
+  return '<div class="tr-item"><div class="tr-lin"><span class="meio">' +
+    (comProduto ? '<span class="t1">' + esc(t.produto) + '</span>' : '') +
+    '<span class="tr-rota"><b>' + esc(ddmm(t.data)) + '</b> · ' + esc(t.origem || '?') + ' <span class="tr-seta">→</span> ' + esc(t.destino || '?') + '</span></span>' +
+    '<span class="tr-qtd">' + qtdTr(t.quantidade) + ' ' + esc(t.unidade || '') + '</span></div>' +
+    (obs ? '<div class="tr-obs">' + esc(obs) + '</div>' : '<div class="tr-obs sem">sem observação</div>') +
+    (t.usuario || t.lancamento ? '<span class="peq">' + (t.usuario ? 'Lançado por ' + esc(t.usuario) : '') + (t.lancamento ? (t.usuario ? ' · ' : '') + 'lançamento ' + esc(t.lancamento) : '') + '</span>' : '') + '</div>';
+}
+function listaTransf(c, lista, comProduto, vazio) {
+  if (!c.lista && c.carregando) return '<div class="vazio">Carregando transferências…</div>';
+  if (!c.lista && c.erro) return '<div class="vazio">Não deu para abrir as transferências: ' + esc(c.erro) + '</div>';
+  if (!lista.length) return '<div class="vazio">' + vazio + '</div>';
+  return lista.map(function (t) { return linhaTransf(t, comProduto); }).join('');
+}
+function telaEstProduto() {
+  var n = paramHash('n') || '', E = S.estdef, locais = (E && E.locais) || [];
+  var x = itensEstoque().filter(function (i) { return i.n === n; })[0];
+  var qtds = x ? '<section class="cartao pad" style="gap:8px"><div style="display:flex;justify-content:space-between;align-items:baseline"><span class="peq">Estoque hoje' + (E && E.data ? ' (' + esc(E.data) + ')' : '') + '</span>' +
+    '<span class="est-tot">' + fmt(soma(x.q)) + ' no total</span></div><div class="est-locs">' + locais.map(function (l, i) {
+      return '<span class="' + (x.q[i] ? '' : 'zero') + '"><b>' + esc(l) + '</b>' + (x.q[i] ? fmt(x.q[i]) : '–') + difEst(x.d[i]) + '</span>';
+    }).join('') + '</div></section>' : '';
+  var tr = '';
+  if (!S.transfSemPerm) {
+    var c = carregarTransf(n);
+    var lista = c.lista || [];
+    tr = '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:4px"><h2 style="font-size:15px">Transferências</h2><span class="peq">últimos 90 dias' + (c.lista ? ' · ' + lista.length : '') + '</span></div>' +
+      '<section class="cartao">' + listaTransf(c, lista, false, 'Nenhuma transferência nos últimos 90 dias') + '</section>' +
+      '<button class="btn2" data-a="aba" data-t="transferencias">⇄ Ver todas as transferências</button>';
+  }
+  return barra(n || 'Produto', x ? (x.p || '') : '') + '<main>' + qtds + tr + '</main>';
+}
+function telaTransferencias() {
+  if (S.transfSemPerm) return barra('Transferências', '') + '<main><div class="vazio">Seu usuário não tem acesso às transferências.</div></main>';
+  var c = carregarTransf('*'), todas = c.lista || [], b = semAcento(S.trBusca || '').trim();
+  var lista = !b ? todas : todas.filter(function (t) { return semAcento((t.produto || '') + ' ' + (t.observacao || '')).indexOf(b) >= 0; });
+  return barra('Transferências', 'todos os produtos · últimos 90 dias') + '<main>' +
+    '<input class="inp" data-in="busca-tr" placeholder="Procurar produto ou observação (ex.: Sérgio)" value="' + esc(S.trBusca || '') + '">' +
+    (c.lista ? '<span class="peq">' + lista.length + (lista.length === 1 ? ' transferência' : ' transferências') + (b ? ' encontradas' : '') + '</span>' : '') +
+    '<section class="cartao">' + listaTransf(c, lista, true, b && todas.length ? 'Nada encontrado para essa busca.' : 'Nenhuma transferência nos últimos 90 dias') + '</section>' +
+    '<p class="peq" style="margin:0">As transferências chegam do Gerente Rural junto com o estoque, 3 vezes por dia (8h40, 14h40 e 19h40).</p></main>';
+}
+
 /* ---------- estoque de defensivos (relatório do Gerente Rural) ---------- */
 var CATS_EST = ['HERBICIDAS', 'INSETICIDAS', 'FUNGICIDAS', 'ADJUVANTES / NUTRIENTES'];
 function soma(a) { return a.reduce(function (x, y) { return x + Number(y || 0); }, 0); }
@@ -750,7 +812,9 @@ function telaEstoque() {
   else if (!locais.length) corpo = '<div class="cartao pad"><span class="peq">O estoque da sua fazenda ainda não aparece aqui. Fale com o Gean.</span></div>';
   else {
     corpo = '<input class="inp" data-in="busca-est" placeholder="Procurar produto ou princípio ativo" value="' + esc(S.est.busca || '') + '">' +
-      (temAnt ? '<button class="chip' + (S.est.mudou ? ' on' : '') + '" style="align-self:flex-start" data-a="est-mudou">' + (S.est.mudou ? '✓ ' : '') + 'Só o que mudou desde ' + esc(E.anterior) + '</button>' : '') +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap">' + (temAnt ? '<button class="chip' + (S.est.mudou ? ' on' : '') + '" data-a="est-mudou">' + (S.est.mudou ? '✓ ' : '') + 'Só o que mudou desde ' + esc(E.anterior) + '</button>' : '') +
+      (S.transfSemPerm ? '' : '<button class="chip" data-a="aba" data-t="transferencias">⇄ Todas as transferências</button>') + '</div>' +
+      '<p class="peq" style="margin:0">Toque num produto para ver as transferências dele.</p>' +
       CATS_EST.map(function (c) {
         var its = lista.filter(function (x) { return x.c === c; });
         if (!its.length) return '';
@@ -761,7 +825,7 @@ function telaEstoque() {
             var locs = (L < 0 && locais.length > 1) ? '<div class="est-locs">' + locais.map(function (l, i) {
               return '<span class="' + (x.q[i] ? '' : 'zero') + '"><b>' + esc(l) + '</b>' + (x.q[i] ? fmt(x.q[i]) : '–') + difEst(x.d[i]) + '</span>';
             }).join('') + '</div>' : '';
-            return '<div class="est-item"><div class="est-lin"><span class="meio"><span class="t1">' + esc(x.n) + ' ' + etiqueta + '</span><span class="t2">' + esc(x.p || '') + '</span></span>' +
+            return '<div class="est-item" role="button" tabindex="0" data-a="est-prod" data-n="' + esc(x.n) + '"><div class="est-lin"><span class="meio"><span class="t1">' + esc(x.n) + ' ' + etiqueta + '</span><span class="t2">' + esc(x.p || '') + '</span></span>' +
               '<span class="est-tot">' + fmt(tot) + difEst(dt) + '</span></div>' + locs + '</div>';
           }).join('') + '</section>';
       }).join('') +
@@ -1711,7 +1775,7 @@ var A = {
     ir(t);
   },
   voltar: function () { if (history.length > 1) history.back(); else ir('inicio'); },
-  atualizar: function () { aviso('Atualizando…', 1500); if (['compras', 'compra-ver'].indexOf(tela()) >= 0) carregarCompras(true); if (tela() === 'manutencoes') carregarManutencoesGean(true); if (tela() === 'maquina') carregarHistorico(Number(paramHash('id')), true); if (tela() === 'maquinas') carregarFrota(true); if (tela() === 'relatorios') carregarRelatorios(true); sincronizarTudo(true); },
+  atualizar: function () { aviso('Atualizando…', 1500); if (['compras', 'compra-ver'].indexOf(tela()) >= 0) carregarCompras(true); if (tela() === 'manutencoes') carregarManutencoesGean(true); if (tela() === 'maquina') carregarHistorico(Number(paramHash('id')), true); if (tela() === 'maquinas') carregarFrota(true); if (tela() === 'relatorios') carregarRelatorios(true); TRANSF = {}; sincronizarTudo(true); },
   sair: function () { S.folha = { tipo: 'sair' }; render(); },
   cobranca: function (el) { S.folha = { tipo: 'cobranca', id: Number(el.dataset.id) }; render(); },
   'cobranca-ok': function (el) {
@@ -1867,6 +1931,7 @@ var A = {
   },
   'est-loc': function (el) { S.est.loc = Number(el.dataset.i); render(); },
   'est-mudou': function () { S.est.mudou = !S.est.mudou; render(); },
+  'est-prod': function (el) { ir('est-produto?n=' + encodeURIComponent(el.dataset.n)); },
   fecha: function () { S.folha = null; render(); },
   'fecha-fundo': function (el, ev) { if (ev.target === el) { S.folha = null; render(); } }
 };
@@ -1890,6 +1955,7 @@ document.addEventListener('input', function (ev) {
   else if (t === 'fe' && S.fe) { S.fe[el.dataset.f] = el.value; if (el.dataset.f === 'categoria') render(); }
   else if (t === 'compra-item') { S.compra.itens[Number(el.dataset.k)][el.dataset.f] = el.value; }
   else if (t === 'busca') { S.folha.busca = el.value; render(); reabrirBusca(); }
+  else if (t === 'busca-tr') { S.trBusca = el.value; render(); var bt = document.querySelector('[data-in="busca-tr"]'); if (bt) { bt.focus(); bt.setSelectionRange(bt.value.length, bt.value.length); } }
   else if (t === 'busca-est') { S.est.busca = el.value; render(); var be = document.querySelector('[data-in="busca-est"]'); if (be) { be.focus(); be.setSelectionRange(be.value.length, be.value.length); } }
   else if (t === 'busca-maq') { S.buscaMaq = el.value; render(); var bm = document.querySelector('[data-in="busca-maq"]'); if (bm) { bm.focus(); bm.setSelectionRange(bm.value.length, bm.value.length); } }
 });
@@ -2014,6 +2080,9 @@ var NOVIDADES = [
   ] },
   { v: 7, data: '2026-12-30', tipo: 'melhoria', itens: [
     { icone: '⏸️', titulo: 'Desligar mais fácil', texto: 'Na tela da máquina agora tem o botão “Desligar máquina”, ao lado de “Editar cadastro”.', para: ['admin'] }
+  ] },
+  { v: 8, data: '2026-12-31', tipo: 'melhoria', itens: [
+    { icone: '⇄', titulo: 'Transferências de defensivos', texto: 'No Estoque, toque num produto para ver para onde ele foi e quem levou. Em “Todas as transferências” dá para procurar por produto ou por nome.', para: ['admin', 'gerente', 'estoque'] }
   ] }
 ];
 var NOV_ULTIMA = NOVIDADES[NOVIDADES.length - 1].v;

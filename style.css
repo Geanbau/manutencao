@@ -212,3 +212,17 @@ select.inp{-webkit-appearance:none;appearance:none;background:#fff url("data:ima
 .nov-txt{padding:0 26px 8px;text-align:center;font-size:15px;color:#3E4A59;line-height:1.5;margin:0}
 .nov-rod{padding:16px 22px 20px}
 .nov-rod button{width:100%;font-size:16px;font-weight:700;color:#fff;background:#1E6B3A;border:none;border-radius:14px;padding:15px}
+
+/* transferências de defensivos */
+.est-item[data-a]{cursor:pointer}
+.est-item[data-a]:active{background:#F3F5F8}
+.tr-item{padding:12px 14px;border-top:1px solid #EEF1F4;display:flex;flex-direction:column;gap:6px}
+.tr-item:first-child{border-top:0}
+.tr-lin{display:flex;align-items:flex-start;gap:10px}
+.tr-lin .meio{flex:1;display:flex;flex-direction:column;gap:2px;min-width:0}
+.tr-rota{font-size:14px;color:#3E4A59}
+.tr-rota b{color:#16234A}
+.tr-seta{color:#1E6B3A;font-weight:700}
+.tr-qtd{font-weight:700;font-size:15px;color:#16234A;white-space:nowrap}
+.tr-obs{align-self:flex-start;background:#FFF4D6;color:#7A4B00;font-weight:700;font-size:14px;border-radius:8px;padding:5px 10px;letter-spacing:.2px}
+.tr-obs.sem{background:#F3F5F8;color:#8A94A3;font-weight:400;font-style:italic}

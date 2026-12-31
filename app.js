@@ -740,7 +740,7 @@ function listaTransf(c, lista, comProduto, vazio) {
 function telaEstProduto() {
   var n = paramHash('n') || '', E = S.estdef, locais = (E && E.locais) || [];
   var x = itensEstoque().filter(function (i) { return i.n === n; })[0];
-  var qtds = x ? '<section class="cartao pad" style="gap:8px"><div style="display:flex;justify-content:space-between;align-items:baseline"><span class="peq">Estoque hoje' + (E && E.data ? ' (' + esc(E.data) + ')' : '') + '</span>' +
+  var qtds = x ? '<section class="cartao pad" style="gap:8px"><div style="display:flex;justify-content:space-between;align-items:baseline"><span class="peq">Estoque · ' + (E && E.data ? esc(E.data) : 'hoje') + '</span>' +
     '<span class="est-tot">' + fmt(soma(x.q)) + ' no total</span></div><div class="est-locs">' + locais.map(function (l, i) {
       return '<span class="' + (x.q[i] ? '' : 'zero') + '"><b>' + esc(l) + '</b>' + (x.q[i] ? fmt(x.q[i]) : '–') + difEst(x.d[i]) + '</span>';
     }).join('') + '</div></section>' : '';
@@ -2083,7 +2083,8 @@ var NOVIDADES = [
   ] },
   { v: 8, data: '2026-12-31', tipo: 'melhoria', itens: [
     { icone: '⇄', titulo: 'Transferências de defensivos', texto: 'No Estoque, toque num produto para ver para onde ele foi e quem levou. Em “Todas as transferências” dá para procurar por produto ou por nome.', para: ['admin', 'gerente', 'estoque'] }
-  ] }
+  ] },
+  { v: 9, data: '2026-12-31', tipo: 'correcao' }
 ];
 var NOV_ULTIMA = NOVIDADES[NOVIDADES.length - 1].v;
 var NOV_JA_LOGADO = !!(S.sessao && S.perfil);   // quem já usava o app antes desta atualização vê as novidades

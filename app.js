@@ -955,12 +955,6 @@ function carregarCompras(forcar) {
 function novaCompra() {
   S.compra = { fazenda_id: admin() ? (S.fazSel || null) : S.perfil.fazenda_id, data: hojeISO(), itens: [{ quantidade: '', unidade: 'un', produto: '' }], obs: '', salvando: false };
 }
-function sugestoesProdutos() {
-  var nomes = {};
-  D().estoque.forEach(function (e) { if (e.descricao) nomes[e.descricao] = 1; });
-  ((S.estdef && (S.estdef.items || (S.estdef.atual && S.estdef.atual.items))) || []).forEach(function (i) { if (i.n) nomes[i.n] = 1; });
-  return Object.keys(nomes).sort();
-}
 var ST_COMPRA = { enviada: ['Enviada', 'st-pendente'], comprada: ['Comprada ✓', 'st-importado'], cancelada: ['Cancelada', 'st-substituido'] };
 function numCompra(c) { return 'Nº ' + String(c.numero).padStart(4, '0'); }
 function telaCompras() {
@@ -980,14 +974,14 @@ function telaCompras() {
 }
 function telaCompraNova() {
   if (!S.compra) novaCompra();
-  var C = S.compra, sug = sugestoesProdutos();
+  var C = S.compra;
   var escolheFaz = admin() ? '<div class="campo"><span class="lbl">Fazenda' + obrig() + '</span><div class="chips">' + fazendasDoApp().map(function (z) {
     return '<button class="chip' + (C.fazenda_id === z.id ? ' on' : '') + '" data-a="compra-faz" data-id="' + z.id + '">' + esc(curtoFaz(z.id)) + '</button>';
   }).join('') + '</div></div>' : '';
   var itens = C.itens.map(function (it, k) {
     return '<div class="item-compra"><div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:13px;color:#3E4A59">Item ' + (k + 1) + '</b>' +
       (C.itens.length > 1 ? '<button class="btn-mini" style="background:none;color:#A61B1B" data-a="compra-tirar" data-k="' + k + '">Tirar</button>' : '') + '</div>' +
-      '<label class="lbl">Produto' + obrig() + '</label><input class="inp" list="sug-produtos" data-in="compra-item" data-k="' + k + '" data-f="produto" value="' + esc(it.produto) + '" placeholder="Ex.: filtro de óleo RE504836">' +
+      '<label class="lbl">Produto' + obrig() + '</label><input class="inp" autocomplete="off" data-in="compra-item" data-k="' + k + '" data-f="produto" value="' + esc(it.produto) + '" placeholder="Ex.: filtro de óleo RE504836">' +
       '<div class="grade2"><div class="campo"><label class="lbl">Quantidade' + obrig() + '</label><input class="inp" inputmode="decimal" data-in="compra-item" data-k="' + k + '" data-f="quantidade" value="' + esc(it.quantidade) + '" placeholder="Ex.: 2"></div>' +
       '<div class="campo"><label class="lbl">Unidade</label><select class="inp" data-in="compra-item" data-k="' + k + '" data-f="unidade">' +
       UNIDADES.map(function (u) { return '<option' + (it.unidade === u ? ' selected' : '') + '>' + u + '</option>'; }).join('') + '</select></div></div></div>';
@@ -997,7 +991,6 @@ function telaCompraNova() {
     '<section class="cartao pad"><h2 style="font-size:15px">O que precisa comprar</h2>' + itens +
     '<button class="add" data-a="compra-item-novo">+ Adicionar outro item</button></section>' +
     '<div class="campo"><label class="lbl" for="compra-obs">Observações (opcional)</label><textarea class="inp" id="compra-obs" rows="3" data-in="compra" data-f="obs" placeholder="Ex.: urgente, máquina parada; comprar na loja X">' + esc(C.obs) + '</textarea></div>' +
-    '<datalist id="sug-produtos">' + sug.map(function (n) { return '<option value="' + esc(n) + '">'; }).join('') + '</datalist>' +
     '<p class="peq" style="margin:0"><span class="obrig">*</span> campos obrigatórios</p><div id="compra-erro"></div>' +
     '<button class="btn" data-a="salvar-compra"' + (C.salvando ? ' disabled' : '') + '>' + (C.salvando ? 'Salvando…' : 'Salvar e gerar PDF') + '</button></main>';
 }
@@ -2084,7 +2077,8 @@ var NOVIDADES = [
   { v: 8, data: '2026-12-31', tipo: 'melhoria', itens: [
     { icone: '⇄', titulo: 'Transferências de defensivos', texto: 'No Estoque, toque num produto para ver para onde ele foi e quem levou. Em “Todas as transferências” dá para procurar por produto ou por nome.', para: ['admin', 'gerente', 'estoque'] }
   ] },
-  { v: 9, data: '2026-12-31', tipo: 'correcao' }
+  { v: 9, data: '2026-12-31', tipo: 'correcao' },
+  { v: 10, data: '2027-01-01', tipo: 'correcao' }
 ];
 var NOV_ULTIMA = NOVIDADES[NOVIDADES.length - 1].v;
 var NOV_JA_LOGADO = !!(S.sessao && S.perfil);   // quem já usava o app antes desta atualização vê as novidades
